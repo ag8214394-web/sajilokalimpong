@@ -1,36 +1,350 @@
 openapi: 3.1.0
 info:
-  # Do not change the title, if the title changes, the import paths will be broken
   title: Api
-  version: 0.1.0
-  description: API specification
+  version: 1.0.0
+  description: Sajilo Flask API. Actual runtime base is /sajilo-api.
 servers:
-  - url: /api
-    description: Base API path
-tags:
-  - name: health
-    description: Health operations
+  - url: /sajilo-api
 paths:
   /healthz:
     get:
       operationId: healthCheck
-      tags: [health]
-      summary: Health check
-      description: Returns server health status
       responses:
         "200":
           description: Healthy
           content:
             application/json:
-              schema:
-                $ref: "#/components/schemas/HealthStatus"
+              schema: { $ref: "#/components/schemas/HealthStatus" }
+  /session:
+    get:
+      operationId: getSession
+      responses:
+        "200":
+          description: Session and CSRF token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+  /categories:
+    get:
+      operationId: listCategories
+      responses:
+        "200":
+          description: Active service categories
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Category"}}
+  /providers:
+    get:
+      operationId: listProviders
+      parameters:
+        - {name: city, in: query, schema: {type: string}}
+        - {name: category_id, in: query, schema: {type: integer}}
+        - {name: q, in: query, schema: {type: string}}
+      responses:
+        "200":
+          description: Approved providers
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Provider"}}
+  /locations:
+    get:
+      operationId: listLocations
+      responses:
+        "200":
+          description: Suggested cities
+          content:
+            application/json:
+              schema: {type: array, items: {type: string}}
+  /auth/register:
+    post:
+      operationId: registerUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Registration"}
+      responses:
+        "201": {description: Registered}
+  /auth/login:
+    post:
+      operationId: loginUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Login"}
+      responses:
+        "200": {description: Authenticated}
+  /auth/logout:
+    post:
+      operationId: logoutUser
+      responses:
+        "200": {description: Logged out}
+  /bookings:
+    get:
+      operationId: listBookings
+      responses:
+        "200":
+          description: Role scoped bookings
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Booking"}}
+    post:
+      operationId: createBooking
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BookingInput"}
+      responses:
+        "201":
+          description: Booking submitted
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Booking"}
+  /bookings/{id}:
+    patch:
+      operationId: updateProviderBooking
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BookingStatus"}
+      responses:
+        "200": {description: Updated}
+  /owner/login:
+    post:
+      operationId: loginOwner
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/OwnerLogin"}
+      responses:
+        "200": {description: Authenticated}
+  /owner/password:
+    post:
+      operationId: changeOwnerPassword
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PasswordInput"}
+      responses:
+        "200": {description: Password changed}
+  /owner/summary:
+    get:
+      operationId: getOwnerSummary
+      responses:
+        "200":
+          description: Management totals
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Summary"}
+  /owner/providers:
+    get:
+      operationId: listOwnerProviders
+      responses:
+        "200":
+          description: Provider applications
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/Provider"}}
+  /owner/providers/{id}:
+    patch:
+      operationId: updateProvider
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ProviderStatus"}
+      responses:
+        "200": {description: Updated}
+  /owner/bookings/{id}:
+    patch:
+      operationId: manageBooking
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/BookingManagement"}
+      responses:
+        "200": {description: Updated}
+  /owner/categories:
+    post:
+      operationId: createCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CategoryInput"}
+      responses:
+        "201": {description: Created}
+  /owner/categories/{id}:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+    patch:
+      operationId: updateCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/CategoryInput"}
+      responses:
+        "200": {description: Updated}
+    delete:
+      operationId: deleteCategory
+      responses:
+        "200": {description: Deleted if not in use}
 components:
   schemas:
     HealthStatus:
       type: object
+      required: [status]
       properties:
-        status:
-          type: string
-      required:
-        - status
-
+        status: {type: string}
+    User:
+      type: object
+      required: [id, name, email, mobile, role, status, must_change_password]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        email: {type: string}
+        mobile: {type: string}
+        role: {type: string, enum: [customer, provider, admin]}
+        status: {type: string, enum: [pending, approved, rejected]}
+        must_change_password: {type: boolean}
+    Session:
+      type: object
+      required: [user, csrf]
+      properties:
+        user: {anyOf: [{$ref: "#/components/schemas/User"}, {type: "null"}]}
+        csrf: {type: string}
+    Category:
+      type: object
+      required: [id, name, description, icon, base_price, provider_count]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        description: {type: string}
+        icon: {type: string}
+        base_price: {type: number}
+        provider_count: {type: integer}
+    CategoryInput:
+      type: object
+      required: [name, description, icon, base_price]
+      properties:
+        name: {type: string}
+        description: {type: string}
+        icon: {type: string}
+        base_price: {type: number}
+    Provider:
+      type: object
+      required: [id, name, city, category_id, category_name, experience, bio, status]
+      properties:
+        id: {type: integer}
+        name: {type: string}
+        city: {type: string}
+        category_id: {type: integer}
+        category_name: {type: string}
+        experience: {type: integer}
+        bio: {type: string}
+        status: {type: string}
+        mobile: {type: string}
+        email: {type: string}
+    Registration:
+      type: object
+      required: [name, email, mobile, password, role]
+      properties:
+        name: {type: string}
+        email: {type: string}
+        mobile: {type: string}
+        password: {type: string, minLength: 8}
+        role: {type: string, enum: [customer, provider]}
+        city: {type: string}
+        category_id: {type: integer}
+        experience: {type: integer}
+        bio: {type: string}
+    Login:
+      type: object
+      required: [email, password, role]
+      properties:
+        email: {type: string}
+        password: {type: string}
+        role: {type: string, enum: [customer, provider]}
+    OwnerLogin:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string}
+        password: {type: string}
+    PasswordInput:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: {type: string}
+        new_password: {type: string, minLength: 12}
+    Booking:
+      type: object
+      required: [id, reference, customer_name, phone, category_id, category_name, address, city, scheduled_at, latitude, longitude, notes, status, created_at]
+      properties:
+        id: {type: integer}
+        reference: {type: string}
+        customer_name: {type: string}
+        phone: {type: string}
+        category_id: {type: integer}
+        category_name: {type: string}
+        address: {type: string}
+        city: {type: string}
+        scheduled_at: {type: string}
+        latitude: {type: number}
+        longitude: {type: number}
+        notes: {type: string}
+        status: {type: string, enum: [Pending, Approved, Accepted, Completed, Cancelled]}
+        provider_id: {type: [integer, "null"]}
+        provider_name: {type: [string, "null"]}
+        created_at: {type: string}
+    BookingInput:
+      type: object
+      required: [category_id, address, city, phone, scheduled_at, latitude, longitude]
+      properties:
+        category_id: {type: integer}
+        address: {type: string}
+        city: {type: string}
+        phone: {type: string}
+        scheduled_at: {type: string}
+        latitude: {type: number}
+        longitude: {type: number}
+        notes: {type: string}
+        provider_id: {type: integer}
+    BookingStatus:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [Accepted, Completed]}
+    BookingManagement:
+      type: object
+      properties:
+        status: {type: string, enum: [Pending, Approved, Completed, Cancelled]}
+        provider_id: {type: [integer, "null"]}
+    ProviderStatus:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [approved, rejected]}
+    Summary:
+      type: object
+      required: [total_bookings, pending_bookings, completed_bookings, pending_providers, approved_providers, total_customers]
+      properties:
+        total_bookings: {type: integer}
+        pending_bookings: {type: integer}
+        completed_bookings: {type: integer}
+        pending_providers: {type: integer}
+        approved_providers: {type: integer}
+        total_customers: {type: integer}

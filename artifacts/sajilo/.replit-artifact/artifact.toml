@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "Sajilo"
+description = "A Flask and SQLite local service marketplace with customer bookings, approved providers, and a secure owner portal."
+version = "1.0.0"
+id = "artifacts/sajilo"
+router = "path"
+
+[[services]]
+name = "web"
+paths = ["/"]
+localPort = 24234
+
+[services.development]
+run = "pnpm --filter @workspace/sajilo run dev"
+
+[services.production]
+build = ["pnpm", "--filter", "@workspace/sajilo", "run", "build"]
+
+[services.production.run]
+args = ["pnpm", "--filter", "@workspace/sajilo", "run", "serve"]
+
+[services.production.run.env]
+SAJILO_ENV = "production"
+
+[services.production.health.startup]
+path = "/sajilo-api/healthz"
+
+[services.env]
+PORT = "24234"
+BASE_PATH = "/"

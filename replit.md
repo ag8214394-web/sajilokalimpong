@@ -1,45 +1,44 @@
-# [Project name]
+# Sajilo
 
-_Replace the heading above with the project's name, and this line with one sentence describing what this app does for users._
+A local service marketplace with customer bookings, owner-approved providers, and a private owner management portal.
 
-## Run & Operate
+## User requirements
 
-- `pnpm --filter @workspace/api-server run dev` — run the API server (port 5000)
-- `pnpm run typecheck` — full typecheck across all packages
-- `pnpm run build` — typecheck + build all packages
-- `pnpm --filter @workspace/api-spec run codegen` — regenerate API hooks and Zod schemas from the OpenAPI spec
-- `pnpm --filter @workspace/db run push` — push DB schema changes (dev only)
-- Required env: `DATABASE_URL` — Postgres connection string
+- Use Python Flask, plain HTML/CSS/JS, and SQLite (not the workspace's PostgreSQL).
+- Customers register with name, email, mobile, password; only authenticated customers may book.
+- Providers apply separately and may sign in only after owner approval.
+- Owner portal is `/owner-admin`, never linked from public navigation.
+- Initial owner username is `admin`; the user requested the default password `ChangeMe123`. It must be replaced at first login before any management access.
+- Leaflet/OpenStreetMap for interactive pins, Google Maps links for live provider navigation; no API key required.
 
-## Stack
+## Run and operate
 
-- pnpm workspaces, Node.js 24, TypeScript 5.9
-- API: Express 5
-- DB: PostgreSQL + Drizzle ORM
-- Validation: Zod (`zod/v4`), `drizzle-zod`
-- API codegen: Orval (from OpenAPI spec)
-- Build: esbuild (CJS bundle)
+- Managed workflow: `artifacts/sajilo: web`.
+- `pnpm --filter @workspace/sajilo run dev` runs Flask using the workflow-provided `PORT`.
+- Production command: `pnpm --filter @workspace/sajilo run serve` (Gunicorn).
+- Python dependencies are tracked in root `pyproject.toml`/`uv.lock` and `artifacts/sajilo/requirements.txt`.
+- `SESSION_SECRET` must be configured; startup fails explicitly if absent. Never print it.
+- SQLite lives at `artifacts/sajilo/.data/sajilo.sqlite3`, override with `SAJILO_DB_PATH`.
+- SQLite, WAL and SHM files are local runtime data and must not be committed. Back up with SQLite's backup API, not a plain copy of the database while active.
+- This follows the requested **local SQLite** architecture. Before publishing for real customers, discuss deployment filesystem persistence; do not silently migrate to PostgreSQL.
 
-## Where things live
+## Code
 
-_Populate as you build — short repo map plus pointers to the source-of-truth file for DB schema, API contracts, theme files, etc._
+- `artifacts/sajilo/app.py` — Flask app factory and HTML routes.
+- `artifacts/sajilo/server/` — SQLite schema, session/CSRF checks, authentication, marketplace and owner endpoints.
+- `artifacts/sajilo/templates/index.html` — page shell.
+- `artifacts/sajilo/static/` — frontend JavaScript and CSS.
+- `artifacts/sajilo/FRONTEND_CONTRACT.md` — API and UI contract.
+- `lib/api-spec/openapi.yaml` — API specification; generated hooks exist but are not used by the plain JavaScript frontend.
 
-## Architecture decisions
+## Security and workflow
 
-_Populate as you build — non-obvious choices a reader couldn't infer from the code (3-5 bullets)._
-
-## Product
-
-_Describe the high-level user-facing capabilities of this app once they exist._
-
-## User preferences
-
-_Populate as you build — explicit user instructions worth remembering across sessions._
-
-## Gotchas
-
-_Populate as you build — sharp edges, "always run X before Y" rules._
-
-## Pointers
-
-- See the `pnpm-workspace` skill for workspace structure, TypeScript setup, and package details
+- Passwords are hashed with Werkzeug scrypt; cookies are signed, HttpOnly and SameSite=Lax, Secure in production.
+- All mutations require the per-session CSRF token.
+- Provider rejection and password changes invalidate prior sessions through auth versions.
+- Owner must replace default credentials before management endpoints are accessible.
+- Only the assigned approved provider can read approved jobs or move Approved → Accepted → Completed.
+- Booking approval requires an approved provider of the matching category.
+- Used categories cannot be deleted; completed bookings are locked.
+- No demo customer accounts, providers, bookings, ratings or testimonials are seeded.
+- Local self-service authentication is intentional because the user requested Flask/SQLite with password registration and a separate password-protected owner portal.

@@ -1,0 +1,1 @@
+"""Sajilo Flask application."""

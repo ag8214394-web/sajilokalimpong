@@ -1,0 +1,43 @@
+# Sajilo frontend contract
+
+Implement **plain HTML, CSS and JavaScript**, served by Flask. Do not use React. Write `templates/index.html`, `static/style.css`, and `static/app.js` (split JS into focused modules if useful). The parent owns all Python/backend code. Flask serves the same index for frontend routes. Use absolute `/static/...` asset paths and `/sajilo-api` fetch paths. Use browser history with route rendering or ordinary anchor navigation. All requests use same-origin cookies.
+
+## Pages
+- `/` — public local-service marketplace, discover categories and search by city.
+- `/services` — categories and approved providers, searchable/filterable.
+- `/book` — customer-only booking form with Leaflet draggable/clickable pin.
+- `/login`, `/signup` — customer login and registration.
+- `/dashboard` — customer's real bookings and status.
+- `/provider/login`, `/provider/register` — dedicated provider authentication/application.
+- `/provider/dashboard` — approved assigned bookings, accept/complete actions and customer map/directions.
+- `/owner-admin` — private owner login followed by booking, provider and category management. No public header/footer link to owner portal. First owner login must change password before management is available.
+
+## API
+All responses are JSON. Errors are `{error: "human message"}` with non-2xx status; display them. Fetch credentials same-origin. GET `/sajilo-api/session` returns `{user: null|User, csrf: string}`. Obtain it on boot. EVERY mutating request sends `X-CSRF-Token` with current token. After login/register/logout, get session again to refresh token. Disable duplicate submission. Re-render lists after writes; authenticated dashboards refresh on focus and every 30s.
+
+User: `{id, name, email, mobile, role:"customer"|"provider"|"admin", status:"approved"|"pending"|"rejected", must_change_password:boolean}`.
+Category: `{id, name, description, icon, base_price:number, provider_count:number}`; icon values `wrench`, `hammer`, `car`, `zap`, `snowflake`, `paintbrush`, `sparkles`, `settings`. NPR indicative starting price, final price confirmed by provider.
+Provider: `{id, name, city, category_id, category_name, experience:number, bio, status, mobile?, email?}`. Contact info only for admin. No fake providers or fake ratings/testimonials. Public provider list starts empty until owner approves real registrations; make useful, polished empty state.
+Booking: `{id, reference, customer_name, phone, category_id, category_name, address, city, scheduled_at, latitude, longitude, notes, status:"Pending"|"Approved"|"Accepted"|"Completed"|"Cancelled", provider_id:null|number, provider_name:null|string, created_at}`. All customer fields are visible to admin and assigned approved provider.
+
+Endpoints:
+- GET `/categories` → Category[].
+- GET `/providers?city=&category_id=&q=` → approved Provider[].
+- GET `/locations` → string[] (Kathmandu, Lalitpur, Bhaktapur, Pokhara, Biratnagar, Bharatpur); permit custom city too.
+- POST `/auth/register` `{name,email,mobile,password,role:"customer"|"provider",city?,category_id?,experience?,bio?}` → `{user,message}`. Customer logged in automatically. Provider remains logged out with pending approval message; show application submitted screen.
+- POST `/auth/login` `{email,password,role:"customer"|"provider"}` → `{user}`. Pending/rejected providers receive 403 with explicit reason.
+- POST `/auth/logout` `{}` → `{message}`.
+- GET `/bookings` → role-scoped Booking[].
+- POST `/bookings` `{category_id:number,address,city,phone,scheduled_at:ISO string,latitude:number,longitude:number,notes?:string,provider_id?:number}` → Booking. Customer only. Provider selection optional; admin still must approve. Require deliberate pin selection (no silently default coordinates). Datetime-local converted to ISO. Disable past dates, server validates too.
+- PATCH `/bookings/{id}` `{status:"Accepted"|"Completed"}` → Booking. Assigned provider only; Approved→Accepted→Completed.
+- POST `/owner/login` `{username,password}` → `{user}`. Default admin/ChangeMe123 triggers must_change_password.
+- POST `/owner/password` `{current_password,new_password}` → `{user,message}` (new password minimum 12 chars).
+- GET `/owner/summary` → `{total_bookings,pending_bookings,completed_bookings,pending_providers,approved_providers,total_customers}`.
+- GET `/owner/providers` → Provider[] (all statuses with email/mobile).
+- PATCH `/owner/providers/{id}` `{status:"approved"|"rejected"}` → Provider.
+- PATCH `/owner/bookings/{id}` `{status?:"Pending"|"Approved"|"Completed"|"Cancelled",provider_id?:number|null}` → Booking. Approval REQUIRES an approved matching-category provider. Assignment only to matching category. Completed jobs cannot be edited.
+- POST `/owner/categories` `{name,description,icon,base_price}` → Category.
+- PATCH `/owner/categories/{id}` same fields → Category.
+- DELETE `/owner/categories/{id}` → `{message}`. Used categories cannot be deleted (409), show error. Confirm deletion.
+
+Leaflet loaded from pinned CDN (1.9.4) in index; OpenStreetMap tiles with attribution. Picker click/drag selects coordinates, button to use geolocation, map can pan/zoom with instructions. Explicit geolocation errors; never silently hide them. Default map view Kathmandu [27.7172,85.3240], but not selected until clicked. Provider map shows actual persisted pin; Get Directions opens `https://www.google.com/maps/dir/?api=1&destination=LAT,LNG&travelmode=driving` (Google handles live navigation). Also full map link. Mobile-responsive, keyboard accessible, label all inputs, no emojis.

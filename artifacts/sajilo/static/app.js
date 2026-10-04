@@ -1,0 +1,319 @@
+(() => {
+const API = "/sajilo-api";
+const S = { user: null, csrf: "", categories: [], locations: [] };
+const $ = (s, r = document) => r.querySelector(s);
+const app = $("#app");
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const icons = ["wrench", "hammer", "car", "zap", "snowflake", "paintbrush", "sparkles", "settings"];
+const ic = (n) => `<i data-lucide="${esc(icons.includes(n) ? n : "wrench")}" aria-hidden="true"></i>`;
+const npr = (n) => "NPR " + Number(n || 0).toLocaleString("en-IN");
+const fmt = (d) => new Date(d).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+let refresher = null, maps = [], busy = false;
+
+async function api(path, opts = {}) {
+  const o = { credentials: "same-origin", method: opts.method || "GET", headers: {} };
+  if (o.method !== "GET") {
+    o.headers["Content-Type"] = "application/json";
+    o.headers["X-CSRF-Token"] = S.csrf;
+    o.body = JSON.stringify(opts.body || {});
+  }
+  let r;
+  try { r = await fetch(API + path, o); } catch { throw new Error("Network problem. Check your connection and try again."); }
+  let j = {};
+  try { j = await r.json(); } catch {}
+  if (!r.ok) throw new Error(j.error || "Something went wrong (" + r.status + ").");
+  return j;
+}
+async function loadSession() { const j = await api("/session"); S.user = j.user; S.csrf = j.csrf; renderNav(); }
+function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 3500); }
+function icons_() { if (window.lucide) lucide.createIcons(); }
+function show(html) { killMaps(); app.innerHTML = html; icons_(); }
+function killMaps() { maps.forEach((m) => m.remove()); maps = []; }
+function errBox(m) { return `<div class="err" role="alert"><i data-lucide="triangle-alert"></i> ${esc(m)}</div>`; }
+function retry(m, fn) { show(`<div class="wrap section"><div class="empty">${"<div class='ico'><i data-lucide='cloud-off'></i></div>"}<h2>That did not load</h2><p>${esc(m)}</p><button class="btn" id="retry">Try again</button></div></div>`); $("#retry").onclick = fn; }
+function skeleton() { show(`<div class="wrap section"><div class="list"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div>`); }
+
+function renderNav() {
+  const u = S.user, p = location.pathname;
+  const a = (h, t, c = "") => `<a href="${h}" data-link class="${c} ${p === h ? "on" : ""}">${t}</a>`;
+  let h = a("/services", "Services") + a("/book", "Book a job");
+  if (!u) h += a("/provider/login", "For providers") + a("/login", "Log in") + a("/signup", "Sign up", "cta");
+  else {
+    if (u.role === "customer") h += a("/dashboard", "My bookings");
+    if (u.role === "provider") h += a("/provider/dashboard", "Provider desk");
+    if (u.role === "admin") h = a("/owner-admin", "Manage");
+    h += `<button id="logout">Log out</button>`;
+  }
+  $("#nav").innerHTML = h;
+  const l = $("#logout"); if (l) l.onclick = logout;
+}
+async function logout() {
+  try { const wasAdmin = S.user.role === "admin"; await api("/auth/logout", { method: "POST" }); await loadSession(); go(wasAdmin ? "/" : "/"); toast("Logged out."); } catch (e) { toast(e.message); }
+}
+
+function go(path) { history.pushState({}, "", path); route(); }
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-link]");
+  if (a && !e.metaKey && !e.ctrlKey && a.target !== "_blank") { e.preventDefault(); go(a.getAttribute("href")); }
+});
+window.addEventListener("popstate", route);
+$("#menuBtn").onclick = () => { const n = $("#nav"); const o = n.classList.toggle("open"); $("#menuBtn").setAttribute("aria-expanded", o); };
+
+async function ensureRef() {
+  if (!S.categories.length) S.categories = await api("/categories");
+  if (!S.locations.length) S.locations = await api("/locations");
+}
+const cityOpts = (sel = "", any = "Any city") => `<option value="">${any}</option>` + S.locations.map((c) => `<option ${c === sel ? "selected" : ""}>${esc(c)}</option>`).join("");
+const catOpts = (sel = "", any = "All services") => `<option value="">${any}</option>` + S.categories.map((c) => `<option value="${c.id}" ${String(c.id) === String(sel) ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+const cityList = () => `<datalist id="cities">${S.locations.map((c) => `<option value="${esc(c)}">`).join("")}</datalist>`;
+
+/* guard + routing */
+const routes = {
+  "/": home, "/services": services, "/book": book, "/login": () => authPage("customer", "login"), "/signup": () => authPage("customer", "signup"),
+  "/dashboard": dashboard, "/provider/login": () => authPage("provider", "login"), "/provider/register": () => authPage("provider", "signup"),
+  "/provider/dashboard": providerDash, "/owner-admin": owner,
+};
+async function route() {
+  refresher = null; $("#nav").classList.remove("open");
+  const p = location.pathname.replace(/\/+$/, "") || "/";
+  renderNav();
+  skeleton();
+  try { await ensureRef(); } catch (e) { return retry(e.message, route); }
+  const f = routes[p];
+  const pageNames = {"/":"Trusted local help", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal"};
+  document.title = (pageNames[p] || "Page not found") + " — Sajilo";
+  if (!f) return show(`<div class="wrap section"><div class="empty"><div class="ico"><i data-lucide="map-pin-off"></i></div><h2>Wrong turn</h2><p>This page does not exist.</p><a class="btn" href="/" data-link>Back home</a></div></div>`);
+  try { await f(); } catch (e) { retry(e.message, route); }
+  window.scrollTo(0, 0); app.focus({ preventScroll: true });
+}
+
+/* HOME */
+function catCard(c) {
+  return `<a class="card reveal" href="/services?category_id=${c.id}" data-link><div class="ico">${ic(c.icon)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="price">From ${npr(c.base_price)}</span></a>`;
+}
+function home() {
+  const cats = S.categories.length ? S.categories.map(catCard).join("") : `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="layout-grid"></i></div><h3>Services are being set up</h3><p>Categories will appear here shortly.</p></div>`;
+  show(`<section class="hero"><div class="wrap"><p class="eyebrow">Neighborhood help, Nepal</p><h1>The right hands,<br><em>one lane away.</em></h1>
+  <p class="lead">Book plumbers, electricians, painters and cleaners from your own city. Every provider is checked and approved before they appear.</p>
+  <form class="search" id="hs" role="search"><label class="sr" for="hc" style="position:absolute;left:-999px">City</label><input id="hc" list="cities" placeholder="Search your city, e.g. Pokhara" autocomplete="off">${cityList()}<button class="btn" type="submit"><i data-lucide="search"></i> Find help</button></form></div></section>
+  <section class="section wrap"><h2>What do you need done?</h2><p class="muted">Starting prices are indicative. Your provider confirms the final price.</p><div class="grid">${cats}</div></section>
+  <section class="section wrap"><h2>How Sajilo works</h2><ol class="steps"><li><h3>Pick a service</h3><p class="muted">Choose a category and drop a pin on your doorstep.</p></li><li><h3>We approve a match</h3><p class="muted">Our team confirms an approved provider for your area.</p></li><li><h3>Provider arrives</h3><p class="muted">They accept, navigate to your pin, and complete the job.</p></li></ol></section>
+  <section class="section wrap"><div class="band"><div><h2>Skilled with your hands?</h2><p style="margin:0;color:#e9dcc3">Apply as a provider and get jobs from households nearby.</p></div><a class="btn gold" href="/provider/register" data-link>Apply to join</a></div></section>`);
+  $("#hs").onsubmit = (e) => { e.preventDefault(); const c = $("#hc").value.trim(); go("/services" + (c ? "?city=" + encodeURIComponent(c) : "")); };
+}
+
+/* SERVICES */
+async function services() {
+  const q = new URLSearchParams(location.search);
+  show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Services &amp; providers</h1><p class="muted">Search approved local professionals.</p>
+  <form class="filters" id="f" role="search"><div><label for="q">Search</label><input id="q" type="search" value="${esc(q.get("q") || "")}" placeholder="Name or skill"></div>
+  <div><label for="city">City</label><input id="city" list="cities" value="${esc(q.get("city") || "")}" placeholder="Any city">${cityList()}</div>
+  <div><label for="cat">Service</label><select id="cat">${catOpts(q.get("category_id"))}</select></div></form>
+  <div class="grid" id="cats">${S.categories.map(catCard).join("")}</div></div>
+  <div class="wrap section"><h2>Approved providers</h2><div id="plist" class="grid"></div></div>`);
+  let t;
+  const load = async () => {
+    const p = new URLSearchParams(); const v = (id) => $(id).value.trim();
+    if (v("#q")) p.set("q", v("#q")); if (v("#city")) p.set("city", v("#city")); if (v("#cat")) p.set("category_id", v("#cat"));
+    history.replaceState({}, "", "/services" + (p.toString() ? "?" + p : ""));
+    const box = $("#plist"); box.innerHTML = `<div class="skel"></div>`;
+    try {
+      const list = await api("/providers?" + p);
+      if (!list.length) {
+        const filtered = p.toString();
+        box.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="${filtered ? "search-x" : "users-round"}"></i></div><h3>${filtered ? "No providers match yet" : "No providers listed yet"}</h3><p>${filtered ? "Try another city or service, or clear the filters." : "We only list real, owner-approved tradespeople. The first approvals will appear here soon. You can still place a booking and our team will find you a match."}</p><div class="actions" style="justify-content:center"><a class="btn" href="/book" data-link>Book a job</a><a class="btn alt" href="/provider/register" data-link>Join as provider</a></div></div>`;
+      } else box.innerHTML = list.map((x) => `<article class="card"><div class="ico">${ic((S.categories.find((c) => c.id === x.category_id) || {}).icon)}</div><h3>${esc(x.name)}</h3><p class="muted">${esc(x.category_name)} &middot; ${esc(x.city)}<br>${Number(x.experience)} yrs experience</p><p>${esc(x.bio)}</p><a class="btn sm" href="/book?provider_id=${x.id}&category_id=${x.category_id}" data-link>Book ${esc(x.name.split(" ")[0])}</a></article>`).join("");
+    } catch (e) { box.innerHTML = `<div style="grid-column:1/-1">${errBox(e.message)}<button class="btn" id="r2">Retry</button></div>`; $("#r2").onclick = load; }
+    icons_();
+  };
+  $("#f").onsubmit = (e) => e.preventDefault();
+  $("#f").addEventListener("input", () => { clearTimeout(t); t = setTimeout(load, 300); });
+  load();
+}
+
+/* AUTH */
+function authPage(role, mode) {
+  const prov = role === "provider", signup = mode === "signup";
+  const title = prov ? (signup ? "Apply as a provider" : "Provider log in") : signup ? "Create your account" : "Welcome back";
+  const alt = prov ? (signup ? `Already approved? <a href="/provider/login" data-link>Log in</a>` : `New here? <a href="/provider/register" data-link>Apply to join</a>`) : signup ? `Have an account? <a href="/login" data-link>Log in</a>` : `New to Sajilo? <a href="/signup" data-link>Sign up</a>`;
+  const extra = prov && signup ? `<div class="row2"><div class="field"><label for="city">City</label><input id="city" list="cities" required>${cityList()}</div><div class="field"><label for="cat">Your trade</label><select id="cat" required>${catOpts("", "Choose a trade")}</select></div></div>
+  <div class="field"><label for="exp">Years of experience</label><input id="exp" type="number" min="0" max="60" required></div><div class="field"><label for="bio">About your work</label><textarea id="bio" rows="3" required></textarea></div>` : "";
+  show(`<div class="auth card" style="padding:28px"><p class="eyebrow" style="color:var(--red)">${prov ? "Sajilo for providers" : "Sajilo"}</p><h1 style="font-size:2.2rem">${title}</h1>${prov && signup ? `<div class="note">Applications are reviewed by our team. You can log in once approved.</div>` : ""}<div id="msg"></div>
+  <form id="af" novalidate>${signup ? `<div class="field"><label for="name">Full name</label><input id="name" autocomplete="name" required></div><div class="field"><label for="mobile">Mobile number</label><input id="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div>` : ""}
+  <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required></div>
+  <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="${signup ? "new-password" : "current-password"}" required></div>${extra}
+  <button class="btn" style="width:100%" type="submit">${signup ? (prov ? "Submit application" : "Create account") : "Log in"}</button></form><p style="margin-bottom:0">${alt}</p></div>`);
+  $("#af").onsubmit = async (e) => {
+    e.preventDefault(); if (busy) return; const v = (i) => ($("#" + i) ? $("#" + i).value.trim() : "");
+    const btn = e.submitter; busy = true; btn.disabled = true; $("#msg").innerHTML = "";
+    try {
+      let body;
+      if (signup) { body = { name: v("name"), email: v("email"), mobile: v("mobile"), password: $("#pw").value, role }; if (prov) Object.assign(body, { city: v("city"), category_id: Number(v("cat")), experience: Number(v("exp")), bio: v("bio") }); }
+      else body = { email: v("email"), password: $("#pw").value, role };
+      const r = await api(signup ? "/auth/register" : "/auth/login", { method: "POST", body });
+      await loadSession();
+      if (signup && prov) return show(`<div class="auth"><div class="empty"><div class="ico"><i data-lucide="clipboard-check"></i></div><h2>Application submitted</h2><p>${esc(r.message || "Our team will review your details. You will be able to log in once approved.")}</p><a class="btn" href="/" data-link>Back home</a></div></div>`);
+      toast(signup ? "Welcome to Sajilo." : "Logged in.");
+      go(prov ? "/provider/dashboard" : sessionStorage.getItem("next") || "/dashboard"); sessionStorage.removeItem("next");
+    } catch (er) { $("#msg").innerHTML = errBox(er.message); icons_(); } finally { busy = false; btn.disabled = false; }
+  };
+}
+
+/* BOOK */
+async function book() {
+  if (!S.user || S.user.role !== "customer") {
+    return show(`<div class="auth"><div class="empty"><div class="ico"><i data-lucide="lock-keyhole"></i></div><h2>${S.user ? "Customers only" : "Log in to book"}</h2><p>${S.user ? "Booking is for customer accounts." : "Create a free customer account so you can track your booking."}</p>${S.user ? "" : `<div class="actions" style="justify-content:center"><a class="btn" href="/login" data-link id="nl">Log in</a><a class="btn alt" href="/signup" data-link>Sign up</a></div>`}</div></div>`), sessionStorage.setItem("next", "/book" + location.search);
+  }
+  const q = new URLSearchParams(location.search); let pin = null, marker = null, provs = [];
+  const min = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4 + 36e5).toISOString().slice(0, 16);
+  show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Book a job</h1><p class="muted">Final price is confirmed by your provider after our team approves the booking.</p>
+  <form id="bf" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start" novalidate><div class="card"><div id="msg"></div>
+  <div class="field"><label for="cat">Service</label><select id="cat" required>${catOpts(q.get("category_id"), "Choose a service")}</select><small class="muted" id="pr"></small></div>
+  <div class="field"><label for="prov">Preferred provider (optional)</label><select id="prov"></select><div id="pe"></div></div>
+  <div class="row2"><div class="field"><label for="city">City</label><input id="city" list="cities" required>${cityList()}</div><div class="field"><label for="phone">Phone</label><input id="phone" type="tel" value="${esc(S.user.mobile || "")}" required></div></div>
+  <div class="field"><label for="addr">Address / landmark</label><input id="addr" required></div>
+  <div class="field"><label for="when">Date and time</label><input id="when" type="datetime-local" min="${min}" required></div>
+  <div class="field"><label for="notes">Notes (optional)</label><textarea id="notes" rows="3"></textarea></div></div>
+  <div class="card"><h3>Pin your location</h3><p class="muted" id="mi">Click the map or drag the pin. Scroll or use +/- to zoom. Nothing is selected until you place the pin.</p>
+  <div id="map" class="map" aria-label="Map to choose job location"></div><div class="row2" style="margin-top:12px"><div class="field"><label for="lat">Latitude</label><input id="lat" inputmode="decimal" placeholder="27.7172"></div><div class="field"><label for="lng">Longitude</label><input id="lng" inputmode="decimal" placeholder="85.3240"></div></div><div class="actions"><button type="button" class="btn alt sm" id="setc"><i data-lucide="crosshair"></i> Set pin from coordinates</button></div><div class="actions"><button type="button" class="btn alt sm" id="geo"><i data-lucide="locate-fixed"></i> Use my location</button><span id="ps" class="muted" role="status">No pin placed yet.</span></div>
+  <button class="btn" style="width:100%;margin-top:14px" type="submit">Request booking</button></div></form></div>`);
+  const map = L.map("map").setView([27.7172, 85.324], 12); maps.push(map);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
+  const setPin = (ll, z) => {
+    pin = { lat: ll.lat, lng: ll.lng };
+    if (!marker) { marker = L.marker(ll, { draggable: true }).addTo(map); marker.on("dragend", () => setPin(marker.getLatLng())); } else marker.setLatLng(ll);
+    $("#lat").value = pin.lat.toFixed(6); $("#lng").value = pin.lng.toFixed(6); $("#ps").textContent = `Pin set: ${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}`; if (z) map.setView(ll, 16);
+  };
+  map.on("click", (e) => setPin(e.latlng));
+  $("#setc").onclick = () => { const la = parseFloat($("#lat").value), ln = parseFloat($("#lng").value); if (!isFinite(la) || !isFinite(ln) || la < -90 || la > 90 || ln < -180 || ln > 180) { $("#msg").innerHTML = errBox("Enter latitude between -90 and 90 and longitude between -180 and 180."); icons_(); return; } $("#msg").innerHTML = ""; setPin({ lat: la, lng: ln }, true); };
+  $("#geo").onclick = () => {
+    if (!navigator.geolocation) return ($("#msg").innerHTML = errBox("Your browser does not support geolocation. Click the map instead."), icons_());
+    navigator.geolocation.getCurrentPosition((p) => { $("#msg").innerHTML = ""; setPin({ lat: p.coords.latitude, lng: p.coords.longitude }, true); }, (er) => { $("#msg").innerHTML = errBox(er.code === 1 ? "Location permission was denied. Allow it in your browser or click the map." : er.code === 3 ? "Finding your location timed out. Try again or click the map." : "Your location is unavailable. Click the map instead."); icons_(); }, { enableHighAccuracy: true, timeout: 12000 });
+  };
+  const loadProv = async () => {
+    const c = $("#cat").value, cur = q.get("provider_id"); const cat = S.categories.find((x) => String(x.id) === c);
+    $("#pr").textContent = cat ? `Starting from ${npr(cat.base_price)} (indicative)` : "";
+    let perr = ""; try { provs = c ? await api("/providers?category_id=" + c) : []; } catch (e) { provs = []; perr = e.message; }
+    $("#pe").innerHTML = perr ? errBox("Could not load providers: " + perr + " You can still book without a preference.") : ""; icons_();
+    $("#prov").innerHTML = `<option value="">No preference — let Sajilo match</option>` + provs.map((p) => `<option value="${p.id}" ${String(p.id) === cur ? "selected" : ""}>${esc(p.name)} (${esc(p.city)})</option>`).join("");
+  };
+  $("#cat").onchange = () => { q.delete("provider_id"); loadProv(); }; loadProv();
+  $("#bf").onsubmit = async (e) => {
+    e.preventDefault(); if (busy) return; const v = (i) => $("#" + i).value.trim();
+    const fail = (m) => { $("#msg").innerHTML = errBox(m); icons_(); $("#msg").scrollIntoView({ block: "center" }); };
+    if (!v("cat") || !v("city") || !v("phone") || !v("addr") || !$("#when").value) return fail("Please fill in service, city, phone, address and date.");
+    if (new Date($("#when").value) <= new Date()) return fail("Choose a date and time in the future.");
+    if (!pin) return fail("Place the pin on the map so your provider can find you.");
+    const btn = e.submitter; busy = true; btn.disabled = true;
+    const body = { category_id: Number(v("cat")), address: v("addr"), city: v("city"), phone: v("phone"), scheduled_at: new Date($("#when").value).toISOString(), latitude: pin.lat, longitude: pin.lng };
+    if (v("notes")) body.notes = v("notes"); if ($("#prov").value) body.provider_id = Number($("#prov").value);
+    try { const b = await api("/bookings", { method: "POST", body }); toast("Booking " + b.reference + " received."); go("/dashboard"); } catch (er) { fail(er.message); } finally { busy = false; btn.disabled = false; }
+  };
+}
+
+/* BOOKING VIEWS */
+function bkMeta(b, admin) {
+  return `<div class="meta"><span><i data-lucide="calendar"></i> ${esc(fmt(b.scheduled_at))}</span><span><i data-lucide="map-pin"></i> ${esc(b.address)}, ${esc(b.city)}</span>${admin ? `<span><i data-lucide="user"></i> ${esc(b.customer_name)}</span><span><i data-lucide="phone"></i> <a href="tel:${esc(b.phone)}">${esc(b.phone)}</a></span>` : ""}</div>${b.notes ? `<div class="muted">Notes: ${esc(b.notes)}</div>` : ""}`;
+}
+const bkHead = (b) => `<div class="bk-top"><div><span class="ref">${esc(b.reference)}</span> &middot; <strong>${esc(b.category_name)}</strong></div><span class="badge s-${esc(b.status)}">${esc(b.status)}</span></div>`;
+function poll(fn) { refresher = fn; }
+setInterval(() => refresher && !document.hidden && refresher(), 3e4);
+window.addEventListener("focus", () => refresher && refresher());
+
+async function dashboard() {
+  if (!S.user || S.user.role !== "customer") return go("/login");
+  let sig = "";
+  const draw = async (first) => {
+    let list; try { list = await api("/bookings"); } catch (e) { if (first) throw e; return; }
+    const s = JSON.stringify(list); if (s === sig) return; sig = s;
+    show(`<div class="wrap page-head"><div class="bk-top"><div><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Hello, ${esc(S.user.name.split(" ")[0])}</h1><p class="muted">Your bookings, kept fresh automatically.</p></div><a class="btn" href="/book" data-link><i data-lucide="plus"></i> New booking</a></div>
+    <div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b)}<div class="muted">${b.provider_name ? "Provider: <strong>" + esc(b.provider_name) + "</strong>" : "Awaiting provider match"}</div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="calendar-plus"></i></div><h2>No bookings yet</h2><p>Book your first job and track it here from request to completion.</p><a class="btn" href="/book" data-link>Book a job</a></div>`}</div></div>`);
+  };
+  await draw(true); poll(() => draw(false));
+}
+
+async function providerDash() {
+  if (!S.user || S.user.role !== "provider") return go("/provider/login");
+  let sig = "";
+  const draw = async (first) => {
+    let list; try { list = await api("/bookings"); } catch (e) { if (first) throw e; return; }
+    const s = JSON.stringify(list); if (s === sig) return; sig = s;
+    show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Provider desk</h1><p class="muted">Jobs approved by Sajilo and assigned to you, ${esc(S.user.name)}.</p><div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b, true)}<div id="m${b.id}" class="map sm" aria-label="Customer location for ${esc(b.reference)}"></div>
+    <div class="actions"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${b.latitude},${b.longitude}&travelmode=driving"><i data-lucide="navigation"></i> Get directions</a><a class="btn alt sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}"><i data-lucide="map"></i> Full map</a>
+    ${b.status === "Approved" ? `<button class="btn gold sm" data-st="Accepted" data-id="${b.id}">Accept job</button>` : ""}${b.status === "Accepted" ? `<button class="btn gold sm" data-st="Completed" data-id="${b.id}">Mark completed</button>` : ""}</div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="briefcase"></i></div><h2>No assigned jobs</h2><p>When the owner approves a booking and assigns it to you, it will show up here.</p></div>`}</div></div>`);
+    list.forEach((b) => { const el = $("#m" + b.id); if (!el) return; const m = L.map(el, { scrollWheelZoom: false }).setView([b.latitude, b.longitude], 15); L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(m); L.marker([b.latitude, b.longitude]).addTo(m); maps.push(m); });
+    app.querySelectorAll("[data-st]").forEach((bt) => bt.onclick = async () => { if (busy) return; busy = true; bt.disabled = true; try { await api("/bookings/" + bt.dataset.id, { method: "PATCH", body: { status: bt.dataset.st } }); toast("Job " + bt.dataset.st.toLowerCase() + "."); sig = ""; } catch (e) { toast(e.message); } finally { busy = false; draw(false); } });
+  };
+  await draw(true); poll(() => draw(false));
+}
+
+/* OWNER */
+async function owner() {
+  const u = S.user;
+  if (!u || u.role !== "admin") {
+    return show(`<div class="auth card" style="padding:28px"><p class="eyebrow" style="color:var(--red)">Restricted</p><h1 style="font-size:2rem">Owner sign in</h1><div id="msg"></div><form id="of"><div class="field"><label for="un">Username</label><input id="un" autocomplete="username" required></div><div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div><button class="btn" style="width:100%">Sign in</button></form></div>`), ($("#of").onsubmit = async (e) => {
+      e.preventDefault(); if (busy) return; busy = true; const b = e.submitter; b.disabled = true;
+      try { await api("/owner/login", { method: "POST", body: { username: $("#un").value.trim(), password: $("#pw").value } }); await loadSession(); owner(); } catch (er) { $("#msg").innerHTML = errBox(er.message); icons_(); } finally { busy = false; b.disabled = false; }
+    });
+  }
+  if (u.must_change_password) {
+    show(`<div class="auth card" style="padding:28px"><h1 style="font-size:2rem">Set a new password</h1><div class="note">You must change the default password before managing Sajilo. Minimum 12 characters.</div><div id="msg"></div><form id="pf"><div class="field"><label for="cp">Current password</label><input id="cp" type="password" autocomplete="current-password" required></div><div class="field"><label for="np">New password</label><input id="np" type="password" minlength="12" autocomplete="new-password" required></div><button class="btn" style="width:100%">Update password</button></form></div>`);
+    $("#pf").onsubmit = async (e) => {
+      e.preventDefault(); if (busy) return; busy = true; const b = e.submitter; b.disabled = true;
+      if ($("#np").value.length < 12) { $("#msg").innerHTML = errBox("New password must be at least 12 characters."); busy = false; b.disabled = false; return icons_(); }
+      try { await api("/owner/password", { method: "POST", body: { current_password: $("#cp").value, new_password: $("#np").value } }); await loadSession(); toast("Password updated."); owner(); } catch (er) { $("#msg").innerHTML = errBox(er.message); icons_(); } finally { busy = false; b.disabled = false; }
+    };
+    return;
+  }
+  let tab = owner.tab || "bookings", sum, bks, pvs, dirty = false, bindRows = () => {}; await ensureRef();
+  app.oninput = (e) => { if (e.target.closest("[data-cf]") || /^b[sp]\d+$/.test(e.target.id)) dirty = true; };
+  app.onchange = app.oninput;
+  const fetchAll = async () => { [sum, bks, pvs, S.categories] = await Promise.all([api("/owner/summary"), api("/bookings"), api("/owner/providers"), api("/categories")]); };
+  const ST = ["Pending", "Approved", "Completed", "Cancelled"];
+  const bkRow = (b) => {
+    const elig = pvs.filter((p) => p.status === "approved" && p.category_id === b.category_id), locked = b.status === "Completed";
+    return `<tr><td><span class="ref">${esc(b.reference)}</span></td><td><strong>${esc(b.customer_name)}</strong><br><a href="tel:${esc(b.phone)}">${esc(b.phone)}</a></td><td>${esc(b.category_name)}</td><td>${esc(b.address)}<br>${esc(b.city)}</td><td>${esc(fmt(b.scheduled_at))}</td><td>${esc(b.notes || "-")}</td><td><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}">${Number(b.latitude).toFixed(4)}, ${Number(b.longitude).toFixed(4)}</a></td>
+    <td><span class="badge s-${esc(b.status)}">${esc(b.status)}</span><br><label class="sr" for="bs${b.id}" style="position:absolute;left:-999px">Status for ${esc(b.reference)}</label><select id="bs${b.id}" ${locked ? "disabled" : ""}>${ST.map((s) => `<option ${s === b.status ? "selected" : ""}>${s}</option>`).join("")}${b.status === "Accepted" ? `<option selected>Accepted</option>` : ""}</select></td>
+    <td><label class="sr" for="bp${b.id}" style="position:absolute;left:-999px">Provider for ${esc(b.reference)}</label><select id="bp${b.id}" ${locked ? "disabled" : ""}><option value="">Unassigned</option>${elig.map((p) => `<option value="${p.id}" ${p.id === b.provider_id ? "selected" : ""}>${esc(p.name)} (${esc(p.city)})</option>`).join("")}</select>${!elig.length && !locked ? `<br><small class="muted">No approved provider in this category</small>` : ""}</td>
+    <td>${locked ? `<span class="muted">Locked</span>` : `<button class="btn sm" data-save="${b.id}">Save</button>`}</td></tr>`;
+  };
+  const bookingsView = () => {
+    if (!bks.length) return `<div class="empty"><div class="ico"><i data-lucide="inbox"></i></div><h3>No bookings yet</h3><p>Customer requests will appear here.</p></div>`;
+    return `<div class="ofilter"><div><label for="oq">Search bookings</label><input id="oq" type="search" value="${esc(owner.q || "")}" placeholder="Reference, customer, phone, city"></div><div><label for="os">Status</label><select id="os"><option value="">All statuses</option>${["Pending", "Approved", "Accepted", "Completed", "Cancelled"].map((s) => `<option ${owner.s === s ? "selected" : ""}>${s}</option>`).join("")}</select></div></div>
+    <div class="tbl-wrap" tabindex="0" role="region" aria-label="Bookings table, scroll horizontally"><table class="bt"><caption>${bks.length} booking(s)</caption><thead><tr>${["Reference", "Customer", "Service", "Address", "Scheduled", "Notes", "Location", "Status", "Provider", "Action"].map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody id="tb"></tbody></table></div><div id="tbe"></div>`;
+  };
+  const fillRows = () => {
+    const q = (owner.q || "").toLowerCase(), s = owner.s || "";
+    const rows = bks.filter((b) => (!s || b.status === s) && (!q || [b.reference, b.customer_name, b.phone, b.city, b.address, b.category_name].join(" ").toLowerCase().includes(q)));
+    $("#tb").innerHTML = rows.map(bkRow).join(""); $("#tbe").innerHTML = rows.length ? "" : `<p class="muted" style="padding:12px">No bookings match these filters.</p>`;
+    bindRows();
+  };
+  const provView = () => pvs.length ? pvs.map((p) => `<article class="card bk"><div class="bk-top"><strong>${esc(p.name)}</strong><span class="badge s-${esc(p.status)}">${esc(p.status)}</span></div><div class="meta"><span>${esc(p.category_name)}</span><span>${esc(p.city)}</span><span>${Number(p.experience)} yrs</span><span>${esc(p.email)}</span><span>${esc(p.mobile)}</span></div><p style="margin:0">${esc(p.bio)}</p><div class="actions">${p.status !== "approved" ? `<button class="btn sm" data-pv="approved" data-id="${p.id}">Approve</button>` : ""}${p.status !== "rejected" ? `<button class="btn alt sm" data-pv="rejected" data-id="${p.id}">Reject</button>` : ""}</div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No provider applications</h3><p>Applications from the provider registration page will land here.</p></div>`;
+  const catForm = (c = {}) => `<form class="card" data-cf="${c.id || ""}"><h3>${c.id ? "Edit " + esc(c.name) : "Add category"}</h3><div class="field"><label>Name<input name="name" value="${esc(c.name || "")}" required></label></div><div class="field"><label>Description<textarea name="description" rows="2" required>${esc(c.description || "")}</textarea></label></div><div class="row2"><div class="field"><label>Icon<select name="icon">${icons.map((i) => `<option ${i === c.icon ? "selected" : ""}>${i}</option>`).join("")}</select></label></div><div class="field"><label>Base price (NPR)<input name="base_price" type="number" min="0" step="any" value="${c.base_price ?? ""}" required></label></div></div><div class="actions"><button class="btn sm">${c.id ? "Save changes" : "Add category"}</button>${c.id ? `<button type="button" class="btn alt sm" data-cancel>Cancel</button>` : ""}</div></form>`;
+  const catView = () => `<div class="grid" style="align-items:start">${catForm()}${S.categories.map((c) => `<div class="card"><div class="ico">${ic(c.icon)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><p class="price">${npr(c.base_price)} &middot; ${c.provider_count} provider(s)</p><div class="actions"><button class="btn alt sm" data-edit="${c.id}"><i data-lucide="pencil"></i> Edit</button><button class="btn danger sm" data-del="${c.id}"><i data-lucide="trash-2"></i> Delete</button></div></div>`).join("")}</div>`;
+  const draw = () => {
+    owner.tab = tab; const tabs = [["bookings", "Bookings"], ["providers", "Providers"], ["categories", "Categories"]];
+    show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3rem)">Owner desk</h1><div class="stats">${[["Total bookings", sum.total_bookings], ["Pending", sum.pending_bookings], ["Completed", sum.completed_bookings], ["Providers to review", sum.pending_providers], ["Approved providers", sum.approved_providers], ["Customers", sum.total_customers]].map(([l, n]) => `<div class="stat"><b>${n}</b>${l}</div>`).join("")}</div>
+    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-tab="${k}">${l}</button>`).join("")}</div><div class="list" id="tv">${tab === "bookings" ? bookingsView() : tab === "providers" ? provView() : catView()}</div></div>`);
+    app.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { if (dirty && !confirm("Discard unsaved changes?")) return; dirty = false; tab = b.dataset.tab; draw(); });
+    const act = async (fn, msg) => { if (busy) return; busy = true; try { await fn(); await fetchAll(); dirty = false; toast(msg); draw(); } catch (e) { toast(e.message); } finally { busy = false; } };
+    bindRows = () => app.querySelectorAll("[data-save]").forEach((b) => b.onclick = () => { const id = b.dataset.save, bk = bks.find((x) => String(x.id) === id), st = $("#bs" + id).value, pr = $("#bp" + id).value; const body = {}; if (st !== bk.status && st !== "Accepted") body.status = st; if ((pr ? Number(pr) : null) !== bk.provider_id) body.provider_id = pr ? Number(pr) : null; if (!Object.keys(body).length) return toast("Nothing changed."); act(() => api("/owner/bookings/" + id, { method: "PATCH", body }), "Booking updated."); });
+    if (tab === "bookings" && bks.length) { fillRows(); $("#oq").oninput = (e) => { owner.q = e.target.value; fillRows(); }; $("#os").onchange = (e) => { owner.s = e.target.value; fillRows(); }; }
+    app.querySelectorAll("[data-pv]").forEach((b) => b.onclick = () => act(() => api("/owner/providers/" + b.dataset.id, { method: "PATCH", body: { status: b.dataset.pv } }), "Provider " + b.dataset.pv + "."));
+    app.querySelectorAll("[data-cf]").forEach((f) => f.onsubmit = (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(f)); d.base_price = Number(d.base_price); const id = f.dataset.cf; act(() => api("/owner/categories" + (id ? "/" + id : ""), { method: id ? "PATCH" : "POST", body: d }), id ? "Category saved." : "Category added."); });
+    app.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => { const c = S.categories.find((x) => String(x.id) === b.dataset.edit); b.closest(".card").outerHTML = catForm(c); icons_(); const f = $(`[data-cf="${c.id}"]`); $("input", f).focus(); $("[data-cancel]", f).onclick = draw; f.onsubmit = (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(f)); d.base_price = Number(d.base_price); act(() => api("/owner/categories/" + c.id, { method: "PATCH", body: d }), "Category saved."); }; });
+    app.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => {
+      const c = S.categories.find((x) => String(x.id) === b.dataset.del); const dl = document.createElement("dialog");
+      dl.innerHTML = `<h3>Delete ${esc(c.name)}?</h3><p class="muted">This cannot be undone. Categories with bookings or providers cannot be deleted.</p><div class="actions"><button class="btn danger" value="y">Delete</button><button class="btn alt" value="n">Cancel</button></div>`;
+      document.body.appendChild(dl); dl.showModal();
+      dl.querySelectorAll("button").forEach((x) => x.onclick = () => { const y = x.value === "y"; dl.close(); dl.remove(); if (y) act(() => api("/owner/categories/" + c.id, { method: "DELETE" }), "Category deleted."); });
+      dl.addEventListener("cancel", () => dl.remove());
+    });
+    icons_();
+  };
+  await fetchAll(); draw();
+  poll(async () => { if (location.pathname !== "/owner-admin" || busy || dirty || document.querySelector("dialog[open],form:focus-within,input:focus,select:focus,textarea:focus")) return; try { await fetchAll(); draw(); } catch (e) { toast(e.message); } });
+}
+
+(async () => { try { await loadSession(); } catch (e) { toast(e.message); } route(); })();
+})();

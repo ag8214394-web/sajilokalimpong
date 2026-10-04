@@ -1,0 +1,142 @@
+import sqlite3
+from flask import Blueprint, jsonify
+from .database import get_db, categories, provider_record, booking_record
+from .security import APIError, body, text, number, integer, require_role
+from .marketplace import approved_provider
+
+owner = Blueprint("owner", __name__, url_prefix="/sajilo-api/owner")
+ICONS = {"wrench", "hammer", "car", "zap", "snowflake", "paintbrush", "sparkles", "settings"}
+
+
+@owner.get("/summary")
+@require_role("admin")
+def summary():
+    db = get_db()
+    counts = {row["status"]: row["count"] for row in
+              db.execute("SELECT status,COUNT(*) AS count FROM bookings GROUP BY status")}
+    providers = {row["status"]: row["count"] for row in
+                 db.execute("SELECT status,COUNT(*) AS count FROM users WHERE role='provider' GROUP BY status")}
+    return jsonify(
+        total_bookings=sum(counts.values()), pending_bookings=counts.get("Pending", 0),
+        completed_bookings=counts.get("Completed", 0), pending_providers=providers.get("pending", 0),
+        approved_providers=providers.get("approved", 0),
+        total_customers=db.execute("SELECT COUNT(*) FROM users WHERE role='customer'").fetchone()[0],
+    )
+
+
+@owner.get("/providers")
+@require_role("admin")
+def providers():
+    rows = get_db().execute("SELECT id FROM users WHERE role='provider' ORDER BY id DESC").fetchall()
+    return jsonify([provider_record(row["id"], private=True) for row in rows])
+
+
+@owner.patch("/providers/<int:provider_id>")
+@require_role("admin")
+def update_provider(provider_id):
+    status = body().get("status")
+    if status not in ("approved", "rejected"):
+        raise APIError("Choose approved or rejected.")
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if not provider_record(provider_id):
+            raise APIError("Provider not found.", 404)
+        if status == "rejected" and db.execute(
+            "SELECT 1 FROM bookings WHERE provider_id=? AND status IN ('Approved','Accepted')", (provider_id,)
+        ).fetchone():
+            raise APIError("Reassign or cancel this provider's active bookings before rejecting them.", 409)
+        db.execute("UPDATE users SET status=?,auth_version=auth_version+1 WHERE id=? AND role='provider'",
+                   (status, provider_id))
+    return jsonify(provider_record(provider_id, private=True))
+
+
+@owner.patch("/bookings/<int:booking_id>")
+@require_role("admin")
+def update_booking(booking_id):
+    data = body()
+    if not any(key in data for key in ("status", "provider_id")):
+        raise APIError("Select a booking action.")
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM bookings WHERE id=?", (booking_id,)).fetchone()
+        if not row:
+            raise APIError("Booking not found.", 404)
+        if row["status"] == "Completed":
+            raise APIError("Completed bookings cannot be changed.", 409)
+        status = data.get("status", row["status"])
+        if status not in ("Pending", "Approved", "Accepted", "Completed", "Cancelled"):
+            raise APIError("Invalid booking status.")
+        transitions = {
+            "Pending": {"Pending", "Approved", "Cancelled"},
+            "Approved": {"Pending", "Approved", "Completed", "Cancelled"},
+            "Accepted": {"Pending", "Approved", "Accepted", "Completed", "Cancelled"},
+            "Cancelled": {"Cancelled", "Pending"},
+        }
+        if status not in transitions[row["status"]]:
+            raise APIError("This booking status transition is not allowed.", 409)
+        provider_id = row["provider_id"]
+        if "provider_id" in data:
+            provider_id = None if data["provider_id"] is None else integer(data, "provider_id")
+        if provider_id is not None:
+            approved_provider(db, provider_id, row["category_id"])
+        if status in ("Approved", "Accepted", "Completed") and provider_id is None:
+            raise APIError("Assign an approved provider before approving this booking.")
+        # Reassigning accepted work makes the new provider accept it themselves.
+        if provider_id != row["provider_id"] and status == "Accepted":
+            status = "Approved"
+        db.execute("UPDATE bookings SET provider_id=?,status=? WHERE id=?", (provider_id, status, booking_id))
+    return jsonify(booking_record(booking_id))
+
+
+def category_input(data):
+    name = text(data, "name", 2, 80)
+    description = text(data, "description", 1, 500)
+    icon = text(data, "icon", 1, 30)
+    if icon not in ICONS:
+        raise APIError("Choose a valid service icon.")
+    price = number(data, "base_price", 0, 1000000)
+    return name, description, icon, price
+
+
+@owner.post("/categories")
+@require_role("admin")
+def create_category():
+    values = category_input(body())
+    try:
+        with get_db() as db:
+            cursor = db.execute("INSERT INTO categories(name,description,icon,base_price) VALUES (?,?,?,?)", values)
+            cid = cursor.lastrowid
+    except sqlite3.IntegrityError:
+        raise APIError("A category with this name already exists.", 409)
+    return jsonify(next(c for c in categories() if c["id"] == cid)), 201
+
+
+@owner.patch("/categories/<int:category_id>")
+@require_role("admin")
+def update_category(category_id):
+    values = category_input(body())
+    try:
+        with get_db() as db:
+            cursor = db.execute("UPDATE categories SET name=?,description=?,icon=?,base_price=? WHERE id=?",
+                                (*values, category_id))
+            if cursor.rowcount == 0:
+                raise APIError("Category not found.", 404)
+    except sqlite3.IntegrityError:
+        raise APIError("A category with this name already exists.", 409)
+    return jsonify(next(c for c in categories() if c["id"] == category_id))
+
+
+@owner.delete("/categories/<int:category_id>")
+@require_role("admin")
+def delete_category(category_id):
+    db = get_db()
+    try:
+        with db:
+            cursor = db.execute("DELETE FROM categories WHERE id=?", (category_id,))
+            if cursor.rowcount == 0:
+                raise APIError("Category not found.", 404)
+    except sqlite3.IntegrityError:
+        raise APIError("This category is used by providers or bookings and cannot be deleted.", 409)
+    return jsonify(message="Category deleted.")

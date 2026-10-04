@@ -47,3 +47,9 @@ Thumbs.db
 # Replit
 .cache/
 .local/
+
+# Python / local SQLite state
+__pycache__/
+*.pyc
+.pythonlibs/
+artifacts/sajilo/.data/

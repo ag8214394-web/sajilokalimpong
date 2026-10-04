@@ -1,0 +1,84 @@
+import os
+from datetime import timedelta
+from flask import Flask, jsonify, render_template, request
+from werkzeug.middleware.proxy_fix import ProxyFix
+from werkzeug.security import generate_password_hash
+from server.database import initialize, close_db
+from server.security import APIError, load_user
+from server.auth import auth
+from server.marketplace import marketplace
+from server.owner import owner
+
+
+def create_app():
+    app = Flask(__name__)
+    secret = os.environ.get("SESSION_SECRET")
+    if not secret:
+        raise RuntimeError("SESSION_SECRET must be configured before starting Sajilo.")
+    app.config.update(
+        SECRET_KEY=secret,
+        SESSION_COOKIE_NAME="sajilo_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get("SAJILO_ENV") == "production",
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+        MAX_CONTENT_LENGTH=32 * 1024,
+        DUMMY_PASSWORD_HASH=generate_password_hash(os.urandom(32).hex()),
+    )
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+    initialize()
+    app.teardown_appcontext(close_db)
+    app.before_request(load_user)
+    app.register_blueprint(auth)
+    app.register_blueprint(marketplace)
+    app.register_blueprint(owner)
+
+    @app.errorhandler(APIError)
+    def api_error(error):
+        return jsonify(error=error.message), error.status
+
+    @app.errorhandler(413)
+    def too_large(_error):
+        return jsonify(error="Request is too large."), 413
+
+    @app.errorhandler(404)
+    def missing(_error):
+        if request.path.startswith("/sajilo-api"):
+            return jsonify(error="API endpoint not found."), 404
+        return render_template("index.html"), 404
+
+    @app.errorhandler(500)
+    def unexpected(_error):
+        if request.path.startswith("/sajilo-api"):
+            return jsonify(error="An unexpected error occurred. Please try again."), 500
+        return "Sajilo encountered a server error. Please try again.", 500
+
+    @app.after_request
+    def headers(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=(self)"
+        if not request.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/")
+    @app.get("/services")
+    @app.get("/book")
+    @app.get("/login")
+    @app.get("/signup")
+    @app.get("/dashboard")
+    @app.get("/provider/login")
+    @app.get("/provider/register")
+    @app.get("/provider/dashboard")
+    @app.get("/owner-admin")
+    def frontend():
+        return render_template("index.html")
+
+    return app
+
+
+app = create_app()
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ["PORT"]), debug=False)

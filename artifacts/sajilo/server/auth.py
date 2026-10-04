@@ -1,0 +1,110 @@
+import sqlite3
+from flask import Blueprint, jsonify, session, g
+from werkzeug.security import generate_password_hash
+from .database import get_db, public_user
+from .security import (APIError, body, text, email, phone, password, integer,
+                       login, csrf_token, check_login_limit, verify_password, require_role)
+
+auth = Blueprint("auth", __name__, url_prefix="/sajilo-api")
+
+
+@auth.get("/session")
+def get_session():
+    return jsonify(user=public_user(g.user), csrf=csrf_token())
+
+
+@auth.post("/auth/register")
+def register():
+    data = body()
+    role = data.get("role")
+    if role not in ("customer", "provider"):
+        raise APIError("Choose a customer or service provider account.")
+    name = text(data, "name", 2, 100)
+    address = email(data)
+    mobile = phone(data, "mobile")
+    secret = password(data)
+    check_login_limit(address, "register")
+    profile = None
+    db = get_db()
+    if role == "provider":
+        category_id = integer(data, "category_id")
+        if not db.execute("SELECT id FROM categories WHERE id=?", (category_id,)).fetchone():
+            raise APIError("Choose an available service category.")
+        profile = (category_id, text(data, "city", 2, 100),
+                   integer(data, "experience", 0, 60), text(data, "bio", 0, 1500, ""))
+    hashed = generate_password_hash(secret)
+    try:
+        with db:
+            cursor = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES (?,?,?,?,?,?)
+            """, (name, address, mobile, hashed, role, "pending" if profile else "approved"))
+            uid = cursor.lastrowid
+            if profile:
+                db.execute("INSERT INTO provider_profiles(user_id,category_id,city,experience,bio) VALUES (?,?,?,?,?)",
+                           (uid, *profile))
+    except sqlite3.IntegrityError:
+        raise APIError("An account with this email already exists.", 409)
+    row = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+    if role == "customer":
+        result = login(row)
+        message = "Your customer account is ready."
+    else:
+        result = public_user(row)
+        message = "Application submitted. You can sign in after the owner approves your registration."
+    return jsonify(user=result, message=message), 201
+
+
+@auth.post("/auth/login")
+def sign_in():
+    data = body()
+    address = email(data)
+    secret = password(data, minimum=1)
+    role = data.get("role")
+    if role not in ("customer", "provider"):
+        raise APIError("Choose the correct sign-in portal.")
+    check_login_limit(address)
+    row = get_db().execute("SELECT * FROM users WHERE email=? AND role=?", (address, role)).fetchone()
+    if not verify_password(row, secret):
+        raise APIError("Email or password is incorrect.", 401)
+    if row["status"] == "pending":
+        raise APIError("Your provider application is awaiting owner approval.", 403)
+    if row["status"] == "rejected":
+        raise APIError("Your provider application was rejected. Contact the marketplace owner.", 403)
+    return jsonify(user=login(row))
+
+
+@auth.post("/auth/logout")
+def logout():
+    session.clear()
+    csrf_token()
+    return jsonify(message="Signed out.")
+
+
+@auth.post("/owner/login")
+def owner_login():
+    data = body()
+    username = text(data, "username", 1, 100).lower()
+    secret = password(data, minimum=1)
+    check_login_limit(username, "owner")
+    row = get_db().execute("SELECT * FROM users WHERE email=? AND role='admin'", (username,)).fetchone()
+    if not verify_password(row, secret):
+        raise APIError("Username or password is incorrect.", 401)
+    return jsonify(user=login(row))
+
+
+@auth.post("/owner/password")
+@require_role("admin", password_change=True)
+def change_password():
+    data = body()
+    old = password(data, "current_password", minimum=1)
+    new = password(data, "new_password", minimum=12)
+    if not verify_password(g.user, old):
+        raise APIError("Current password is incorrect.", 401)
+    if new == old or new == "ChangeMe123" or new.lower() in {"changeme123456", "password123456"}:
+        raise APIError("Choose a new, unique owner password.")
+    with get_db() as db:
+        db.execute("UPDATE users SET password_hash=?,must_change_password=0,auth_version=auth_version+1 WHERE id=?",
+                   (generate_password_hash(new), g.user["id"]))
+    row = get_db().execute("SELECT * FROM users WHERE id=?", (g.user["id"],)).fetchone()
+    return jsonify(user=login(row), message="Owner password updated.")
