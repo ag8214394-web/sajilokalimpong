@@ -1,7 +1,8 @@
 import sqlite3
 from flask import Blueprint, jsonify
+from werkzeug.security import generate_password_hash
 from .database import get_db, categories, provider_record, booking_record
-from .security import APIError, body, text, number, integer, require_role
+from .security import APIError, body, text, number, integer, email, phone, password, require_role
 from .marketplace import approved_provider
 
 owner = Blueprint("owner", __name__, url_prefix="/sajilo-api/owner")
@@ -49,6 +50,41 @@ def update_provider(provider_id):
         db.execute("UPDATE users SET status=?,auth_version=auth_version+1 WHERE id=? AND role='provider'",
                    (status, provider_id))
     return jsonify(provider_record(provider_id, private=True))
+
+
+@owner.post("/providers")
+@require_role("admin")
+def create_provider():
+    data = body()
+    name = text(data, "name", 2, 100)
+    address = email(data)
+    mobile = phone(data, "mobile")
+    hashed = generate_password_hash(password(data))
+    category_id = integer(data, "category_id")
+    city = text(data, "city", 2, 100)
+    experience = integer(data, "experience", 0, 60)
+    bio = text(data, "bio", 0, 1500, "")
+    status = data.get("status", "approved")
+    if status not in ("approved", "pending"):
+        raise APIError("Choose approved or pending.")
+    db = get_db()
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT id FROM categories WHERE id=?", (category_id,)).fetchone():
+                raise APIError("Choose an available service category.")
+            cursor = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES (?,?,?,?, 'provider',?)
+            """, (name, address, mobile, hashed, status))
+            uid = cursor.lastrowid
+            db.execute("""
+                INSERT INTO provider_profiles(user_id,category_id,city,experience,bio)
+                VALUES (?,?,?,?,?)
+            """, (uid, category_id, city, experience, bio))
+    except sqlite3.IntegrityError:
+        raise APIError("An account with this email already exists.", 409)
+    return jsonify(provider_record(uid, private=True)), 201
 
 
 @owner.patch("/bookings/<int:booking_id>")
