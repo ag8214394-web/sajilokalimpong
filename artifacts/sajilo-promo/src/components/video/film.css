@@ -1,0 +1,80 @@
+.film{background:#a3213b;color:#f7efe1;font-family:Figtree,system-ui,sans-serif}
+.camera{position:absolute;inset:0;transform-origin:center}
+.shot{position:absolute;inset:0;overflow:hidden;isolation:isolate}
+.shot h1,.shot h2,.shot h3,.brand-lockup{font-family:Fraunces,Georgia,serif;font-weight:700;margin:0;line-height:1.02;letter-spacing:-.04em}
+.shot p{margin:0}
+.shot em{font-style:normal;color:#eba33a}
+.eyebrow{font-size:3vmin;font-weight:700;letter-spacing:.14em;color:#eba33a}
+.location-sub{font-size:3.7vmin;line-height:1.4;opacity:.8}
+.locality{background:#a3213b}
+.opening-copy{position:absolute;top:13%;left:8%;right:8%}
+.opening-copy .location-sub{margin-top:1.5vmin}
+.opening-copy h1{font-size:12.2vmin;margin-top:5vmin}
+.opening-copy h1 span,.opening-copy h1 em{display:block}
+.opening-copy h1 em{font-size:7.5vmin;margin-top:3vmin;font-weight:500;letter-spacing:-.02em}
+.pin-hero{position:absolute;width:58vmin;height:58vmin;left:21%;top:48%;color:#eba33a}
+.pin-hero>svg{position:absolute;inset:0;width:100%;height:100%;fill:#7d1429}
+.ripple{position:absolute;inset:10%;border:1px solid #eba33a;border-radius:50%;pointer-events:none}
+.pin-dot{position:absolute;background:#eba33a;border-radius:50%;width:8vmin;height:8vmin;left:calc(50% - 4vmin);top:calc(38% - 4vmin)}
+.hills{position:absolute;bottom:-8%;left:-12%;width:124%;height:64%}
+.opening-brand{position:absolute;bottom:12%;left:8%}
+.brand-lockup{display:flex;align-items:center;gap:2.5vmin;font-size:6.5vmin;letter-spacing:-.035em}
+.house-mark{display:grid;place-items:center;width:8vmin;height:8vmin;border-radius:2vmin 2vmin 2vmin .7vmin}
+.house-mark img{width:8vmin;height:8vmin}
+.services-shot{background:#eba33a;color:#2b1a1d}
+.split-field{position:absolute;left:0;right:0;bottom:0;height:41%;background:#f7efe1}
+.service-heading{position:absolute;top:14%;left:8%}
+.service-heading .eyebrow{color:#7d1429}
+.service-heading h2{font-size:10.2vmin;margin-top:4vmin}
+.service-heading em{color:#a3213b}
+.tool-disc{position:absolute;left:16%;top:37%;width:68vmin;height:68vmin;background:#a3213b;border-radius:50%;color:#f7efe1}
+.disc-rule{position:absolute;inset:6%;border:1px solid #f7efe155;border-radius:50%}
+.tool{position:absolute;inset:24%;display:grid;place-items:center}
+.tool svg{width:100%;height:100%}
+.tool-orbit{position:absolute;inset:7%;border-radius:50%}
+.tool-orbit span{position:absolute;left:48%;top:-2%;width:4vmin;height:4vmin;background:#eba33a;border-radius:50%;border:1px solid #f7efe1}
+.trade-name{position:absolute;top:78%;left:5%;right:5%;height:11vmin;text-align:center}
+.trade-name h3{position:absolute;inset:0;font-size:8.2vmin}
+.service-caption{position:absolute;top:86%;left:8%;right:8%;text-align:center;font-size:3.4vmin;color:#6f5b5e}
+.booking-shot{background:#2b1a1d}
+.booking-heading{position:absolute;top:12%;left:8%;right:8%}
+.booking-heading h2{font-size:10.5vmin;margin-top:3vmin}
+.booking-heading .location-sub{font-size:3vmin;margin-top:2vmin}
+.device{position:absolute;top:36%;left:19%;width:62vmin;height:91vmin;border:1.4vmin solid #5d464c;border-radius:7vmin;background:#fffaf0;padding:1.3vmin;box-shadow:0 2vmin 0 #130d0e}
+.device-screen{position:relative;width:100%;height:100%;overflow:hidden;border-radius:4.5vmin}
+.device-screen>img{display:block;width:100%;height:100%;object-fit:cover;object-position:top}
+.device-notch{position:absolute;top:2vmin;left:38%;width:24%;height:2.5vmin;background:#2b1a1d;border-radius:0 0 2vmin 2vmin;z-index:2}
+.map-tile{position:absolute;bottom:0;left:0;right:0;height:40%;background:#f7efe1;color:#2b1a1d;transform-origin:bottom;border-top:2px solid #2b1a1d}
+.street-map{width:100%;height:80%;display:block}
+.map-pin{position:absolute;width:13vmin;height:13vmin;left:calc(50% - 6.5vmin);top:12%}
+.map-pin>svg{width:100%;height:100%}
+.map-tile p{text-align:center;font-size:3vmin;font-weight:700}
+.request-note{position:absolute;left:-5%;right:-5%;bottom:3%;padding:3vmin 1vmin;text-align:center;background:#eba33a;color:#2b1a1d;font-size:3.6vmin;font-weight:700;border:2px solid #2b1a1d;transform:rotate(-3deg)}
+.tracking-shot{background:#f7efe1;color:#2b1a1d}
+.tracking-heading{position:absolute;top:14%;left:8%;right:8%}
+.approval-label{font-size:3.3vmin;font-weight:700;color:#2f6b4f;display:flex;gap:2vmin;align-items:center}
+.approval-label svg{width:5vmin;height:5vmin;flex-shrink:0}
+.tracking-heading h2{font-size:11vmin;margin-top:5vmin}
+.tracking-heading em{color:#a3213b}
+.status-trail{position:absolute;top:38%;left:10%;right:8%;height:43%}
+.trail-line{position:absolute;left:5vmin;top:5vmin;bottom:5vmin;width:1vmin;background:#e3d4bb}
+.trail-line>div{background:#a3213b;width:100%}
+.status-row{height:25%;display:flex;align-items:center;gap:5vmin;position:relative}
+.status-node{width:11vmin;height:11vmin;flex-shrink:0;border:2px solid #a3213b;border-radius:50%;display:grid;place-items:center;color:#f7efe1}
+.status-node svg{width:5.5vmin;height:5.5vmin}
+.status-row h3{font-size:6.7vmin;opacity:.5}
+.status-row.active h3{opacity:1}
+.status-row p{font-size:3vmin;color:#6f5b5e;margin-top:1vmin}
+.illustration-note{position:absolute;top:85%;left:10%;font-size:2.8vmin;color:#6f5b5e}
+.contact-shot{background:#a3213b;text-align:center}
+.final-mark{position:absolute;top:16%;left:37%;width:26vmin;height:26vmin;border:1px solid #eba33a55;border-radius:7vmin;display:grid;place-items:center}
+.final-mark>img{width:26vmin;height:26vmin}
+.final-wordmark{position:absolute;top:35%;left:5%;right:5%;font-size:23vmin}
+.final-tagline{position:absolute;top:49%;left:8%;right:8%;font-size:6vmin;line-height:1.15}
+.helpline{position:absolute;top:63%;left:8%;right:8%;color:#eba33a}
+.helpline>p{display:flex;align-items:center;justify-content:center;gap:2vmin;font-size:3.2vmin;font-weight:700;letter-spacing:.15em}
+.helpline svg{width:4vmin;height:4vmin}
+.helpline strong{display:block;font-size:10.3vmin;letter-spacing:-.02em;margin-top:2vmin;font-variant-numeric:tabular-nums}
+.contact-rule{height:1px;background:#eba33a;margin-top:3vmin;transform-origin:left}
+.final-location{position:absolute;top:80%;left:8%;right:8%;font-size:3.4vmin;letter-spacing:.12em;font-weight:700;line-height:1.6}
+.final-location span{font-size:2.8vmin;font-weight:400}

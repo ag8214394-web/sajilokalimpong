@@ -1,0 +1,9 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "tvqUNhQetNIpWFCVQezxI"
+uri = "file://artifacts/sajilo-promo/public/audio/bg_music.mp3"
+type = "audio"
+title = "Sajilo instrumental promo music"
+description = "Generated music: Warm upbeat acoustic-pop instrumental background music for a 25-second animated local home-service marketplace promo in Kalimpong, India. Plucked acoustic guitar, soft hand percussio…"
