@@ -310,11 +310,61 @@ async function owner() {
   const provView = () => pvs.length ? pvs.map((p) => `<article class="card bk"><div class="bk-top"><strong>${esc(p.name)}</strong><span class="badge s-${esc(p.status)}">${esc(p.status)}</span></div><div class="meta"><span>${esc(p.category_name)}</span><span>${esc(p.city)}</span><span>${Number(p.experience)} yrs</span><span>${esc(p.email)}</span><span>${esc(p.mobile)}</span></div><p style="margin:0">${esc(p.bio)}</p><div class="actions">${p.status !== "approved" ? `<button class="btn sm" data-pv="approved" data-id="${p.id}">Approve</button>` : ""}${p.status !== "rejected" ? `<button class="btn alt sm" data-pv="rejected" data-id="${p.id}">Reject</button>` : ""}</div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No provider applications</h3><p>Applications from the provider registration page will land here.</p></div>`;
   const catForm = (c = {}) => `<form class="card" data-cf="${c.id || ""}"><h3>${c.id ? "Edit " + esc(c.name) : "Add category"}</h3><div class="field"><label>Name<input name="name" value="${esc(c.name || "")}" required></label></div><div class="field"><label>Description<textarea name="description" rows="2" required>${esc(c.description || "")}</textarea></label></div><div class="row2"><div class="field"><label>Icon<select name="icon">${icons.map((i) => `<option ${i === c.icon ? "selected" : ""}>${i}</option>`).join("")}</select></label></div><div class="field"><label>Base price (INR ₹)<input name="base_price" type="number" min="0" step="0.01" value="${c.base_price ?? ""}" required></label></div></div><div class="actions"><button class="btn sm">${c.id ? "Save changes" : "Add category"}</button>${c.id ? `<button type="button" class="btn alt sm" data-cancel>Cancel</button>` : ""}</div></form>`;
   const catView = () => `<div class="grid" style="align-items:start">${catForm()}${S.categories.map((c) => `<div class="card"><div class="ico">${ic(c.icon)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><p class="price">${inr(c.base_price)} &middot; ${c.provider_count} provider(s)</p><div class="actions"><button class="btn alt sm" data-edit="${c.id}"><i data-lucide="pencil"></i> Edit</button><button class="btn danger sm" data-del="${c.id}"><i data-lucide="trash-2"></i> Delete</button></div></div>`).join("")}</div>`;
-  const draw = () => {
+   const addProvider = () => {
+     if (dirty && !confirm("Adding a provider will discard unsaved changes after creation. Continue?")) return;
+     const dl = document.createElement("dialog");
+     dl.setAttribute("aria-labelledby", "add-provider-title");
+     dl.style.cssText = "width:min(560px,calc(100vw - 32px));max-height:90vh;overflow:auto";
+     dl.innerHTML = `<h2 id="add-provider-title" style="font-size:1.8rem">Add Provider</h2>
+     <p class="muted">Create a provider account. Share the login details privately with the provider.</p>
+     <div id="provider-form-error" role="alert"></div>
+     <form id="add-provider-form">
+       <div class="field"><label for="provider-name">Full name</label><input id="provider-name" name="name" minlength="2" maxlength="100" autocomplete="name" required></div>
+       <div class="row2"><div class="field"><label for="provider-email">Email / login ID</label><input id="provider-email" name="email" type="email" maxlength="254" autocomplete="off" required></div>
+       <div class="field"><label for="provider-mobile">Mobile number</label><input id="provider-mobile" name="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div></div>
+       <div class="field"><label for="provider-password">Provider password</label><input id="provider-password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="provider-password-help" required><small id="provider-password-help" class="muted">At least 8 characters. Do not use your admin password.</small></div>
+       <div class="row2"><div class="field"><label for="provider-city">Location / city</label><input id="provider-city" name="city" value="${LOCATION}" minlength="2" maxlength="100" required></div>
+       <div class="field"><label for="provider-category">Service category</label><select id="provider-category" name="category_id" required>${catOpts("", "Choose a trade")}</select></div></div>
+       <div class="row2"><div class="field"><label for="provider-experience">Years of experience</label><input id="provider-experience" name="experience" type="number" min="0" max="60" step="1" value="0" required></div>
+       <div class="field"><label for="provider-status">Account status</label><select id="provider-status" name="status"><option value="approved">Approved — ready for jobs</option><option value="pending">Pending — review later</option></select></div></div>
+       <div class="field"><label for="provider-bio">About their work (optional)</label><textarea id="provider-bio" name="bio" rows="3" maxlength="1500"></textarea></div>
+       <p class="muted">Approved providers appear in the public directory and can sign in. Pending providers cannot sign in until approved.</p>
+       <div class="actions"><button class="btn" type="submit">Create Provider</button><button class="btn alt" type="button" id="cancel-add-provider">Cancel</button></div>
+     </form>`;
+     document.body.appendChild(dl);
+     dl.addEventListener("close", () => dl.remove(), { once: true });
+     $("#cancel-add-provider", dl).onclick = () => dl.close();
+     let saving = false;
+     dl.addEventListener("cancel", (e) => { if (saving) e.preventDefault(); });
+     $("#add-provider-form", dl).onsubmit = async (e) => {
+       e.preventDefault(); if (saving || busy) return;
+       const d = Object.fromEntries(new FormData(e.currentTarget));
+       d.name = d.name.trim(); d.email = d.email.trim(); d.city = d.city.trim();
+       d.category_id = Number(d.category_id); d.experience = Number(d.experience);
+       const button = e.submitter, cancel = $("#cancel-add-provider", dl);
+       saving = busy = true; button.disabled = cancel.disabled = true;
+       $("#provider-form-error", dl).textContent = "";
+       let created = false;
+       try {
+         await api("/owner/providers", { method: "POST", body: d }); created = true;
+         $("#provider-password", dl).value = "";
+         dl.close(); dirty = false; tab = "providers"; await fetchAll(); draw();
+         toast("Provider added.");
+       } catch (er) {
+         if (created) { toast("Provider created. Refresh to load the updated list."); }
+         else { $("#provider-form-error", dl).innerHTML = errBox(er.message); }
+       } finally {
+         saving = busy = false; button.disabled = cancel.disabled = false;
+       }
+     };
+     dl.showModal(); $("#provider-name", dl).focus();
+   };
+   const draw = () => {
     owner.tab = tab; const tabs = [["bookings", "Bookings"], ["providers", "Providers"], ["categories", "Categories"]];
-    show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3rem)">Owner desk</h1><div class="stats">${[["Total bookings", sum.total_bookings], ["Pending", sum.pending_bookings], ["Completed", sum.completed_bookings], ["Providers to review", sum.pending_providers], ["Approved providers", sum.approved_providers], ["Customers", sum.total_customers]].map(([l, n]) => `<div class="stat"><b>${n}</b>${l}</div>`).join("")}</div>
+     show(`<div class="wrap page-head"><div class="bk-top"><h1 style="font-size:clamp(2rem,5vw,3rem)">Owner desk</h1><button class="btn" id="add-provider"><i data-lucide="user-plus"></i> Add Provider</button></div><div class="stats">${[["Total bookings", sum.total_bookings], ["Pending", sum.pending_bookings], ["Completed", sum.completed_bookings], ["Providers to review", sum.pending_providers], ["Approved providers", sum.approved_providers], ["Customers", sum.total_customers]].map(([l, n]) => `<div class="stat"><b>${n}</b>${l}</div>`).join("")}</div>
     <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-tab="${k}">${l}</button>`).join("")}</div><div class="list" id="tv">${tab === "bookings" ? bookingsView() : tab === "providers" ? provView() : catView()}</div></div>`);
-    app.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { if (dirty && !confirm("Discard unsaved changes?")) return; dirty = false; tab = b.dataset.tab; draw(); });
+     $("#add-provider").onclick = addProvider;
+     app.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { if (dirty && !confirm("Discard unsaved changes?")) return; dirty = false; tab = b.dataset.tab; draw(); });
     const act = async (fn, msg) => { if (busy) return; busy = true; try { await fn(); await fetchAll(); dirty = false; toast(msg); draw(); } catch (e) { toast(e.message); } finally { busy = false; } };
     bindRows = () => app.querySelectorAll("[data-save]").forEach((b) => b.onclick = () => { const id = b.dataset.save, bk = bks.find((x) => String(x.id) === id), st = $("#bs" + id).value, pr = $("#bp" + id).value; const body = {}; if (st !== bk.status && st !== "Accepted") body.status = st; if ((pr ? Number(pr) : null) !== bk.provider_id) body.provider_id = pr ? Number(pr) : null; if (!Object.keys(body).length) return toast("Nothing changed."); act(() => api("/owner/bookings/" + id, { method: "PATCH", body }), "Booking updated."); });
     if (tab === "bookings" && bks.length) { fillRows(); $("#oq").oninput = (e) => { owner.q = e.target.value; fillRows(); }; $("#os").onchange = (e) => { owner.s = e.target.value; fillRows(); }; }
