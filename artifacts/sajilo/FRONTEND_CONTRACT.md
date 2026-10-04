@@ -23,7 +23,7 @@ Booking: `{id, reference, customer_name, phone, category_id, category_name, addr
 Endpoints:
 - GET `/categories` → Category[].
 - GET `/providers?city=&category_id=&q=` → approved Provider[].
-- GET `/locations` → string[] (Kathmandu, Lalitpur, Bhaktapur, Pokhara, Biratnagar, Bharatpur); permit custom city too.
+- GET `/locations` → string[] (`Kalimpong`); Kalimpong, West Bengal, India is Sajilo's primary service area. Permit custom city input too.
 - POST `/auth/register` `{name,email,mobile,password,role:"customer"|"provider",city?,category_id?,experience?,bio?}` → `{user,message}`. Customer logged in automatically. Provider remains logged out with pending approval message; show application submitted screen.
 - POST `/auth/login` `{email,password,role:"customer"|"provider"}` → `{user}`. Pending/rejected providers receive 403 with explicit reason.
 - POST `/auth/logout` `{}` → `{message}`.
@@ -40,4 +40,8 @@ Endpoints:
 - PATCH `/owner/categories/{id}` same fields → Category.
 - DELETE `/owner/categories/{id}` → `{message}`. Used categories cannot be deleted (409), show error. Confirm deletion.
 
-Leaflet loaded from pinned CDN (1.9.4) in index; OpenStreetMap tiles with attribution. Picker click/drag selects coordinates, button to use geolocation, map can pan/zoom with instructions. Explicit geolocation errors; never silently hide them. Default map view Kathmandu [27.7172,85.3240], but not selected until clicked. Provider map shows actual persisted pin; Get Directions opens `https://www.google.com/maps/dir/?api=1&destination=LAT,LNG&travelmode=driving` (Google handles live navigation). Also full map link. Mobile-responsive, keyboard accessible, label all inputs, no emojis.
+Leaflet loaded from pinned CDN (1.9.4) in index; OpenStreetMap tiles with attribution. Picker click/drag selects coordinates, button to use geolocation, map can pan/zoom with instructions. Explicit geolocation errors; never silently hide them. Default map view Kalimpong [27.0594,88.4695], but not selected until clicked. Provider map shows actual persisted pin; Get Directions opens `https://www.google.com/maps/dir/?api=1&destination=LAT,LNG&travelmode=driving` (Google handles live navigation). Also full map link. Mobile-responsive, keyboard accessible, label all inputs, no emojis.
+
+## Local support and trust
+
+Public Sajilo helpline: `9641272924`, tap-to-call `tel:+919641272924`. Display the service area as Kalimpong, West Bengal, India. Use truthful reassurance: owner-approved providers, trackable bookings, indicative INR pricing, and booking contact/location details shared with the owner and assigned approved provider. Do not invent reviews, ratings, background/identity verification, support hours, or guarantees.
