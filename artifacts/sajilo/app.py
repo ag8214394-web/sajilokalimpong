@@ -62,6 +62,11 @@ def create_app():
             response.headers["Cache-Control"] = "no-store"
         return response
 
+    @app.get("/privacy-policy")
+    @app.get("/privacy")
+    def privacy_policy():
+        return render_template("privacy_policy.html")
+
     @app.get("/")
     @app.get("/services")
     @app.get("/book")
