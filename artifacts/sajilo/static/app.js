@@ -6,7 +6,7 @@ const app = $("#app");
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const icons = ["wrench", "hammer", "car", "zap", "snowflake", "paintbrush", "sparkles", "settings"];
 const ic = (n) => `<i data-lucide="${esc(icons.includes(n) ? n : "wrench")}" aria-hidden="true"></i>`;
-const npr = (n) => "NPR " + Number(n || 0).toLocaleString("en-IN");
+const inr = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(n || 0));
 const fmt = (d) => new Date(d).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 let refresher = null, maps = [], busy = false;
 
@@ -89,7 +89,7 @@ async function route() {
 
 /* HOME */
 function catCard(c) {
-  return `<a class="card reveal" href="/services?category_id=${c.id}" data-link><div class="ico">${ic(c.icon)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="price">From ${npr(c.base_price)}</span></a>`;
+  return `<a class="card reveal" href="/services?category_id=${c.id}" data-link><div class="ico">${ic(c.icon)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="price">From ${inr(c.base_price)}</span></a>`;
 }
 function home() {
   const cats = S.categories.length ? S.categories.map(catCard).join("") : `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="layout-grid"></i></div><h3>Services are being set up</h3><p>Categories will appear here shortly.</p></div>`;
@@ -192,7 +192,7 @@ async function book() {
   };
   const loadProv = async () => {
     const c = $("#cat").value, cur = q.get("provider_id"); const cat = S.categories.find((x) => String(x.id) === c);
-    $("#pr").textContent = cat ? `Starting from ${npr(cat.base_price)} (indicative)` : "";
+    $("#pr").textContent = cat ? `Starting from ${inr(cat.base_price)} (indicative)` : "";
     let perr = ""; try { provs = c ? await api("/providers?category_id=" + c) : []; } catch (e) { provs = []; perr = e.message; }
     $("#pe").innerHTML = perr ? errBox("Could not load providers: " + perr + " You can still book without a preference.") : ""; icons_();
     $("#prov").innerHTML = `<option value="">No preference — let Sajilo match</option>` + provs.map((p) => `<option value="${p.id}" ${String(p.id) === cur ? "selected" : ""}>${esc(p.name)} (${esc(p.city)})</option>`).join("");
@@ -289,8 +289,8 @@ async function owner() {
     bindRows();
   };
   const provView = () => pvs.length ? pvs.map((p) => `<article class="card bk"><div class="bk-top"><strong>${esc(p.name)}</strong><span class="badge s-${esc(p.status)}">${esc(p.status)}</span></div><div class="meta"><span>${esc(p.category_name)}</span><span>${esc(p.city)}</span><span>${Number(p.experience)} yrs</span><span>${esc(p.email)}</span><span>${esc(p.mobile)}</span></div><p style="margin:0">${esc(p.bio)}</p><div class="actions">${p.status !== "approved" ? `<button class="btn sm" data-pv="approved" data-id="${p.id}">Approve</button>` : ""}${p.status !== "rejected" ? `<button class="btn alt sm" data-pv="rejected" data-id="${p.id}">Reject</button>` : ""}</div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No provider applications</h3><p>Applications from the provider registration page will land here.</p></div>`;
-  const catForm = (c = {}) => `<form class="card" data-cf="${c.id || ""}"><h3>${c.id ? "Edit " + esc(c.name) : "Add category"}</h3><div class="field"><label>Name<input name="name" value="${esc(c.name || "")}" required></label></div><div class="field"><label>Description<textarea name="description" rows="2" required>${esc(c.description || "")}</textarea></label></div><div class="row2"><div class="field"><label>Icon<select name="icon">${icons.map((i) => `<option ${i === c.icon ? "selected" : ""}>${i}</option>`).join("")}</select></label></div><div class="field"><label>Base price (NPR)<input name="base_price" type="number" min="0" step="any" value="${c.base_price ?? ""}" required></label></div></div><div class="actions"><button class="btn sm">${c.id ? "Save changes" : "Add category"}</button>${c.id ? `<button type="button" class="btn alt sm" data-cancel>Cancel</button>` : ""}</div></form>`;
-  const catView = () => `<div class="grid" style="align-items:start">${catForm()}${S.categories.map((c) => `<div class="card"><div class="ico">${ic(c.icon)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><p class="price">${npr(c.base_price)} &middot; ${c.provider_count} provider(s)</p><div class="actions"><button class="btn alt sm" data-edit="${c.id}"><i data-lucide="pencil"></i> Edit</button><button class="btn danger sm" data-del="${c.id}"><i data-lucide="trash-2"></i> Delete</button></div></div>`).join("")}</div>`;
+  const catForm = (c = {}) => `<form class="card" data-cf="${c.id || ""}"><h3>${c.id ? "Edit " + esc(c.name) : "Add category"}</h3><div class="field"><label>Name<input name="name" value="${esc(c.name || "")}" required></label></div><div class="field"><label>Description<textarea name="description" rows="2" required>${esc(c.description || "")}</textarea></label></div><div class="row2"><div class="field"><label>Icon<select name="icon">${icons.map((i) => `<option ${i === c.icon ? "selected" : ""}>${i}</option>`).join("")}</select></label></div><div class="field"><label>Base price (INR ₹)<input name="base_price" type="number" min="0" step="0.01" value="${c.base_price ?? ""}" required></label></div></div><div class="actions"><button class="btn sm">${c.id ? "Save changes" : "Add category"}</button>${c.id ? `<button type="button" class="btn alt sm" data-cancel>Cancel</button>` : ""}</div></form>`;
+  const catView = () => `<div class="grid" style="align-items:start">${catForm()}${S.categories.map((c) => `<div class="card"><div class="ico">${ic(c.icon)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><p class="price">${inr(c.base_price)} &middot; ${c.provider_count} provider(s)</p><div class="actions"><button class="btn alt sm" data-edit="${c.id}"><i data-lucide="pencil"></i> Edit</button><button class="btn danger sm" data-del="${c.id}"><i data-lucide="trash-2"></i> Delete</button></div></div>`).join("")}</div>`;
   const draw = () => {
     owner.tab = tab; const tabs = [["bookings", "Bookings"], ["providers", "Providers"], ["categories", "Categories"]];
     show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3rem)">Owner desk</h1><div class="stats">${[["Total bookings", sum.total_bookings], ["Pending", sum.pending_bookings], ["Completed", sum.completed_bookings], ["Providers to review", sum.pending_providers], ["Approved providers", sum.approved_providers], ["Customers", sum.total_customers]].map(([l, n]) => `<div class="stat"><b>${n}</b>${l}</div>`).join("")}</div>

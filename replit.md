@@ -5,6 +5,7 @@ A local service marketplace with customer bookings, owner-approved providers, an
 ## User requirements
 
 - Use Python Flask, plain HTML/CSS/JS, and SQLite (not the workspace's PostgreSQL).
+- Display service prices in Indian rupees (INR, ₹), using Indian number formatting.
 - Customers register with name, email, mobile, password; only authenticated customers may book.
 - Providers apply separately and may sign in only after owner approval.
 - Owner portal is `/owner-admin`, never linked from public navigation.
