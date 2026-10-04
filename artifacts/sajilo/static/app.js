@@ -160,7 +160,8 @@ function authPage(role, mode) {
   <form id="af" novalidate>${signup ? `<div class="field"><label for="name">Full name</label><input id="name" autocomplete="name" required></div><div class="field"><label for="mobile">Mobile number</label><input id="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div>` : ""}
   <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="email" required></div>
   <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="${signup ? "new-password" : "current-password"}" required></div>${extra}
-  <button class="btn" style="width:100%" type="submit">${signup ? (prov ? "Submit application" : "Create account") : "Log in"}</button></form><p style="margin-bottom:0">${alt}</p></div>`);
+   ${signup ? `<p class="muted">Read our <a href="/privacy-policy">Privacy Policy</a> to understand how we use your account and service details.</p>` : ""}
+   <button class="btn" style="width:100%" type="submit">${signup ? (prov ? "Submit application" : "Create account") : "Log in"}</button></form><p style="margin-bottom:0">${alt}</p></div>`);
   $("#af").onsubmit = async (e) => {
     e.preventDefault(); if (busy) return; const v = (i) => ($("#" + i) ? $("#" + i).value.trim() : "");
     const btn = e.submitter; busy = true; btn.disabled = true; $("#msg").innerHTML = "";
