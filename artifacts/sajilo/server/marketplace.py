@@ -19,7 +19,7 @@ def list_categories():
 
 @marketplace.get("/locations")
 def locations():
-    return jsonify(["Kathmandu", "Lalitpur", "Bhaktapur", "Pokhara", "Biratnagar", "Bharatpur"])
+    return jsonify(["Kalimpong"])
 
 
 @marketplace.get("/providers")
