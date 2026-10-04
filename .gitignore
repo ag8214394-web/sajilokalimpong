@@ -53,3 +53,10 @@ __pycache__/
 *.pyc
 .pythonlibs/
 artifacts/sajilo/.data/
+
+# Android build caches and private signing material
+android/**/.gradle/
+android/**/build/
+android/**/local.properties
+*.jks
+*.keystore

@@ -1,0 +1,38 @@
+plugins { id 'com.android.application' }
+
+def signingPassword = System.getenv('SAJILO_ANDROID_KEYSTORE_PASSWORD')
+def uploadKey = new File(rootProject.projectDir, '../../.local/signing/sajilo-upload.jks')
+
+android {
+    namespace 'app.sajilo.marketplace'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'app.sajilo.marketplace'
+        minSdk 24
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+        buildConfigField 'String', 'SAJILO_URL', '"https://sajilo-service-marketplace.replit.app/"'
+    }
+    buildFeatures { buildConfig true }
+    signingConfigs {
+        release {
+            if (signingPassword && uploadKey.exists()) {
+                storeFile uploadKey
+                storePassword signingPassword
+                keyAlias 'sajilo-upload'
+                keyPassword signingPassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (signingPassword && uploadKey.exists()) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

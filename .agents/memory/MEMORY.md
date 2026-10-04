@@ -1,0 +1,1 @@
+- [Android release handoff](android-release-handoff.md) — Sajilo's owner wants an AAB for manual Play Console upload, not account connection.
