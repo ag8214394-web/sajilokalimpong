@@ -7,3 +7,18 @@ uri = "file://artifacts/sajilo-promo/public/audio/bg_music.mp3"
 type = "audio"
 title = "Sajilo instrumental promo music"
 description = "Generated music: Warm upbeat acoustic-pop instrumental background music for a 25-second animated local home-service marketplace promo in Kalimpong, India. Plucked acoustic guitar, soft hand percussio…"
+logical_id = "08c6feff-51b0-4145-b5cb-215895e7fc61"
+
+[[outputs]]
+id = "8ZsHWJKVUTYW2Kw0gEQoh"
+uri = "file://deliverables/sajilo-android/Sajilo-1.0.0.aab"
+type = "unspecified"
+title = "Sajilo — Android AAB"
+description = "Release-signed Android App Bundle, version 1.0.0, package app.sajilo.marketplace, target Android 16 / API 36. Signature and bundle structure validated. Upload to Google Play Console; production approval and policy requirements are separate."
+logical_id = "de909967-c680-41d4-a3c8-0e74cb792790"
+content_hash = "sha256:7d1f16ec8e22ce7d4ce55535478347cc060f8f9161185948b40d1785eb15b09c"
+size = 13523
+mtime_ms = 1791132647452
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/de909967-c680-41d4-a3c8-0e74cb792790/078176ed-c6bb-4f4c-8698-34b7cb8fef24"
+storage_version_token = "1791132711911176"
+content_type = "application/octet-stream"
