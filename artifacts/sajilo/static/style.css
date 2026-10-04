@@ -40,6 +40,7 @@ svg.lucide,[data-lucide]{width:1.1em;height:1.1em;vertical-align:-.17em;stroke-w
 .eyebrow{text-transform:uppercase;letter-spacing:.14em;font-size:.78rem;font-weight:700;color:var(--gold)}
 .search{display:flex;gap:8px;background:var(--card);padding:8px;border-radius:16px;max-width:620px;margin-top:26px;flex-wrap:wrap;box-shadow:6px 6px 0 var(--ink)}
 .search input,.search select{flex:1;min-width:150px;border:0;background:transparent;padding:10px 12px;font:inherit;color:var(--ink)}
+@media(max-width:600px){.search input{flex-basis:100%;min-width:0}.search .btn{width:100%}}
 .section{padding-block:56px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:18px}
 .card{background:var(--card);border:2px solid var(--ink);border-radius:var(--r);padding:20px;box-shadow:5px 5px 0 var(--ink);transition:transform .15s,box-shadow .15s}

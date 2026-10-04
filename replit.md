@@ -6,7 +6,7 @@ A local service marketplace with customer bookings, owner-approved providers, an
 
 - Use Python Flask, plain HTML/CSS/JS, and SQLite (not the workspace's PostgreSQL).
 - Display service prices in Indian rupees (INR, ₹), using Indian number formatting.
-- Primary service area: Kalimpong, West Bengal, India. Customer helpline: 9641272924.
+- Primary service area: Kalimpong, West Bengal, India. Show the full Indian location in location inputs and centre the booking map on Kalimpong. Customer helpline: 9641272924.
 - Present a trustworthy local service app using real approval, tracking, pricing and support information, not fabricated reviews or guarantees.
 - Customers register with name, email, mobile, password; only authenticated customers may book.
 - Providers apply separately and may sign in only after owner approval.
