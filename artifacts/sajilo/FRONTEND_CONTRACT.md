@@ -23,7 +23,7 @@ Booking: `{id, reference, customer_name, phone, category_id, category_name, addr
 Endpoints:
 - GET `/categories` → Category[].
 - GET `/providers?city=&category_id=&q=` → approved Provider[].
-- GET `/locations` → string[] (`Kalimpong`); Kalimpong, West Bengal, India is Sajilo's primary service area. Permit custom city input too.
+- GET `/locations` → string[] (`Kalimpong, West Bengal, India`); show this full Indian location in search, booking and provider registration defaults. Permit custom city input too. Searching this default also matches existing providers whose city was saved as just `Kalimpong`.
 - POST `/auth/register` `{name,email,mobile,password,role:"customer"|"provider",city?,category_id?,experience?,bio?}` → `{user,message}`. Customer logged in automatically. Provider remains logged out with pending approval message; show application submitted screen.
 - POST `/auth/login` `{email,password,role:"customer"|"provider"}` → `{user}`. Pending/rejected providers receive 403 with explicit reason.
 - POST `/auth/logout` `{}` → `{message}`.

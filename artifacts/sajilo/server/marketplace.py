@@ -19,7 +19,7 @@ def list_categories():
 
 @marketplace.get("/locations")
 def locations():
-    return jsonify(["Kalimpong"])
+    return jsonify(["Kalimpong, West Bengal, India"])
 
 
 @marketplace.get("/providers")
@@ -32,6 +32,8 @@ def providers():
     category = request.args.get("category_id", "")
     if city:
         query += " AND instr(lower(p.city),lower(?))>0"
+        if city.casefold() == "kalimpong, west bengal, india":
+            city = "Kalimpong"
         args.append(city)
     if search:
         query += " AND (instr(lower(u.name),lower(?))>0 OR instr(lower(c.name),lower(?))>0)"

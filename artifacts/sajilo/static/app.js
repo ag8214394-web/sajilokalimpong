@@ -7,6 +7,7 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const icons = ["wrench", "hammer", "car", "zap", "snowflake", "paintbrush", "sparkles", "settings"];
 const ic = (n) => `<i data-lucide="${esc(icons.includes(n) ? n : "wrench")}" aria-hidden="true"></i>`;
 const PH = "9641272924", TEL = "tel:+919641272924";
+const LOCATION = "Kalimpong, West Bengal, India";
 const inr = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(n || 0));
 const fmt = (d) => new Date(d).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 let refresher = null, maps = [], busy = false;
@@ -67,7 +68,7 @@ async function ensureRef() {
 }
 const cityOpts = (sel = "", any = "Any city") => `<option value="">${any}</option>` + S.locations.map((c) => `<option ${c === sel ? "selected" : ""}>${esc(c)}</option>`).join("");
 const catOpts = (sel = "", any = "All services") => `<option value="">${any}</option>` + S.categories.map((c) => `<option value="${c.id}" ${String(c.id) === String(sel) ? "selected" : ""}>${esc(c.name)}</option>`).join("");
-const cityList = () => `<datalist id="cities">${[...new Set(["Kalimpong", ...S.locations])].map((c) => `<option value="${esc(c)}">`).join("")}</datalist>`;
+const cityList = () => `<datalist id="cities">${[...new Set([LOCATION, ...S.locations])].map((c) => `<option value="${esc(c)}">`).join("")}</datalist>`;
 
 /* guard + routing */
 const routes = {
@@ -110,9 +111,9 @@ function catCard(c) {
 }
 function home() {
   const cats = S.categories.length ? S.categories.map(catCard).join("") : `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="layout-grid"></i></div><h3>Services are being set up</h3><p>Categories will appear here shortly.</p></div>`;
-  show(`<section class="hero"><div class="wrap"><p class="eyebrow">Local help in Kalimpong, West Bengal</p><h1>The right hands,<br><em>one lane away.</em></h1>
+  show(`<section class="hero"><div class="wrap"><p class="eyebrow">Local help in ${LOCATION}</p><h1>The right hands,<br><em>one lane away.</em></h1>
   <p class="lead">Book plumbers, electricians, painters and cleaners from your own city. Only providers approved by the Sajilo owner are listed. Track every booking from request to completion.</p>
-  <form class="search" id="hs" role="search"><label class="sr" for="hc" style="position:absolute;left:-999px">City</label><input id="hc" list="cities" value="Kalimpong" placeholder="Kalimpong" autocomplete="off">${cityList()}<button class="btn" type="submit"><i data-lucide="search"></i> Find help</button></form></div></section>
+  <form class="search" id="hs" role="search"><label class="sr" for="hc" style="position:absolute;left:-999px">Location</label><input id="hc" list="cities" value="${LOCATION}" placeholder="${LOCATION}" autocomplete="off">${cityList()}<button class="btn" type="submit"><i data-lucide="search"></i> Find help</button></form></div></section>
   <section class="section wrap"><h2>What do you need done?</h2><p class="muted">Starting prices are indicative. Your provider confirms the final price.</p><div class="grid">${cats}</div></section>
   <section class="section wrap"><h2>How Sajilo works</h2><ol class="steps"><li><h3>Pick a service</h3><p class="muted">Choose a category and drop a pin on your doorstep.</p></li><li><h3>We approve a match</h3><p class="muted">Our team confirms an approved provider for your area.</p></li><li><h3>Provider arrives</h3><p class="muted">They accept, navigate to your pin, and complete the job.</p></li></ol></section>
   ${support()}<section class="section wrap"><div class="band"><div><h2>Skilled with your hands?</h2><p style="margin:0;color:#e9dcc3">Apply as a provider and get jobs from households nearby.</p></div><a class="btn gold" href="/provider/register" data-link>Apply to join</a></div></section>`);
@@ -124,7 +125,7 @@ async function services() {
   const q = new URLSearchParams(location.search);
   show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Services &amp; providers</h1><p class="muted">Search approved local professionals.</p>
   <form class="filters" id="f" role="search"><div><label for="q">Search</label><input id="q" type="search" value="${esc(q.get("q") || "")}" placeholder="Name or skill"></div>
-  <div><label for="city">City</label><input id="city" list="cities" value="${esc(q.get("city") || "")}" placeholder="Kalimpong">${cityList()}</div>
+  <div><label for="city">Location</label><input id="city" list="cities" value="${esc(q.get("city") || "")}" placeholder="${LOCATION}">${cityList()}</div>
   <div><label for="cat">Service</label><select id="cat">${catOpts(q.get("category_id"))}</select></div></form>
   <div class="grid" id="cats">${S.categories.map(catCard).join("")}</div></div>
   <div class="wrap section"><h2>Approved providers</h2><div id="plist" class="grid"></div></div>${support()}`);
@@ -153,7 +154,7 @@ function authPage(role, mode) {
   const prov = role === "provider", signup = mode === "signup";
   const title = prov ? (signup ? "Apply as a provider" : "Provider log in") : signup ? "Create your account" : "Welcome back";
   const alt = prov ? (signup ? `Already approved? <a href="/provider/login" data-link>Log in</a>` : `New here? <a href="/provider/register" data-link>Apply to join</a>`) : signup ? `Have an account? <a href="/login" data-link>Log in</a>` : `New to Sajilo? <a href="/signup" data-link>Sign up</a>`;
-  const extra = prov && signup ? `<div class="row2"><div class="field"><label for="city">City</label><input id="city" list="cities" value="Kalimpong" required>${cityList()}</div><div class="field"><label for="cat">Your trade</label><select id="cat" required>${catOpts("", "Choose a trade")}</select></div></div>
+  const extra = prov && signup ? `<div class="row2"><div class="field"><label for="city">Location</label><input id="city" list="cities" value="${LOCATION}" required>${cityList()}</div><div class="field"><label for="cat">Your trade</label><select id="cat" required>${catOpts("", "Choose a trade")}</select></div></div>
   <div class="field"><label for="exp">Years of experience</label><input id="exp" type="number" min="0" max="60" required></div><div class="field"><label for="bio">About your work</label><textarea id="bio" rows="3" required></textarea></div>` : "";
   show(`<div class="auth card" style="padding:28px"><p class="eyebrow" style="color:var(--red)">${prov ? "Sajilo for providers" : "Sajilo"}</p><h1 style="font-size:2.2rem">${title}</h1>${prov && signup ? `<div class="note">Applications are reviewed by our team. You can log in once approved.</div>` : ""}<div id="msg"></div>
   <form id="af" novalidate>${signup ? `<div class="field"><label for="name">Full name</label><input id="name" autocomplete="name" required></div><div class="field"><label for="mobile">Mobile number</label><input id="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div>` : ""}
@@ -187,11 +188,11 @@ async function book() {
   <form id="bf" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start" novalidate><div class="card"><div id="msg"></div>
   <div class="field"><label for="cat">Service</label><select id="cat" required>${catOpts(q.get("category_id"), "Choose a service")}</select><small class="muted" id="pr"></small></div>
   <div class="field"><label for="prov">Preferred provider (optional)</label><select id="prov"></select><div id="pe"></div></div>
-  <div class="row2"><div class="field"><label for="city">City</label><input id="city" list="cities" value="Kalimpong" required>${cityList()}</div><div class="field"><label for="phone">Phone</label><input id="phone" type="tel" value="${esc(S.user.mobile || "")}" required></div></div>
+  <div class="row2"><div class="field"><label for="city">Location</label><input id="city" list="cities" value="${LOCATION}" required>${cityList()}</div><div class="field"><label for="phone">Phone</label><input id="phone" type="tel" value="${esc(S.user.mobile || "")}" required></div></div>
   <div class="field"><label for="addr">Address / landmark</label><input id="addr" required></div>
   <div class="field"><label for="when">Date and time</label><input id="when" type="datetime-local" min="${min}" required></div>
   <div class="field"><label for="notes">Notes (optional)</label><textarea id="notes" rows="3"></textarea></div></div>
-  <div class="card"><h3>Pin your location</h3><p class="muted" id="mi">Click the map or drag the pin. Scroll or use +/- to zoom. Nothing is selected until you place the pin.</p>
+  <div class="card"><h3>Pin your location</h3><p class="muted" id="mi">Map centred on ${LOCATION}. Click the map or drag the pin to choose your exact address. Nothing is selected until you place the pin.</p>
   <div id="map" class="map" aria-label="Map to choose job location"></div><div class="row2" style="margin-top:12px"><div class="field"><label for="lat">Latitude</label><input id="lat" inputmode="decimal" placeholder="27.0594"></div><div class="field"><label for="lng">Longitude</label><input id="lng" inputmode="decimal" placeholder="88.4695"></div></div><div class="actions"><button type="button" class="btn alt sm" id="setc"><i data-lucide="crosshair"></i> Set pin from coordinates</button></div><div class="actions"><button type="button" class="btn alt sm" id="geo"><i data-lucide="locate-fixed"></i> Use my location</button><span id="ps" class="muted" role="status">No pin placed yet.</span></div>
   <button class="btn" style="width:100%;margin-top:14px" type="submit">Request booking</button></div></form></div>`);
   const map = L.map("map").setView([27.0594, 88.4695], 13); maps.push(map);
