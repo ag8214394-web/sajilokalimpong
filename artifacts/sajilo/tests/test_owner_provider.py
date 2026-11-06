@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from werkzeug.security import generate_password_hash
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from server import database
@@ -34,6 +35,16 @@ class OwnerProviderTests(unittest.TestCase):
     def post(self, **changes):
         return self.client.post("/sajilo-api/owner/providers",
                                 json={**self.data, **changes}, headers=self.headers)
+
+    def add_booking(self, provider_id, customer_id, booking_status="Approved"):
+        with database.connect() as db:
+            cursor = db.execute("""
+                INSERT INTO bookings
+                    (customer_id,category_id,provider_id,phone,address,city,scheduled_at,latitude,longitude,status)
+                VALUES (?,1,?,'9876543210','Test address, Kalimpong','Kalimpong',
+                        '2027-01-01T12:00:00Z',27.0594,88.4692,?)
+            """, (customer_id, provider_id, booking_status))
+            return cursor.lastrowid
 
     def test_creation_is_atomic_private_and_keeps_admin_session(self):
         response = self.post(role="admin")
@@ -90,6 +101,57 @@ class OwnerProviderTests(unittest.TestCase):
         with database.connect() as db:
             db.execute("UPDATE users SET role='customer' WHERE id=1")
         self.assertEqual(self.post().status_code, 403)
+
+    def test_assigned_provider_can_cancel_active_booking_and_customer_sees_it(self):
+        provider = self.post().json
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('Test Customer','customer@example.test','9876543211',?,'customer','approved')
+            """, (generate_password_hash("CustomerPassword123!"),)).lastrowid
+        booking_id = self.add_booking(provider["id"], customer_id)
+
+        worker = self.app.test_client()
+        with worker.session_transaction() as session:
+            session.update(uid=provider["id"], version=1, csrf="worker-csrf")
+        response = worker.patch(f"/sajilo-api/bookings/{booking_id}",
+                                json={"status": "Cancelled"},
+                                headers={"X-CSRF-Token": "worker-csrf"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["status"], "Cancelled")
+        self.assertTrue(any(b["id"] == booking_id and b["status"] == "Cancelled"
+                            for b in worker.get("/sajilo-api/bookings").json))
+
+        customer = self.app.test_client()
+        with customer.session_transaction() as session:
+            session.update(uid=customer_id, version=1, csrf="customer-csrf")
+        self.assertTrue(any(b["id"] == booking_id and b["status"] == "Cancelled"
+                            for b in customer.get("/sajilo-api/bookings").json))
+        self.assertEqual(worker.patch(f"/sajilo-api/bookings/{booking_id}",
+                                     json={"status": "Completed"},
+                                     headers={"X-CSRF-Token": "worker-csrf"}).status_code, 409)
+
+    def test_provider_cannot_cancel_another_providers_or_completed_job(self):
+        provider = self.post().json
+        other_data = dict(self.data, email="another-provider@example.test")
+        other_provider = self.post(**other_data).json
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('Test Customer','customer@example.test','9876543211',?,'customer','approved')
+            """, (generate_password_hash("CustomerPassword123!"),)).lastrowid
+        another_jobs_booking = self.add_booking(other_provider["id"], customer_id)
+        completed_booking = self.add_booking(provider["id"], customer_id, "Completed")
+        worker = self.app.test_client()
+        with worker.session_transaction() as session:
+            session.update(uid=provider["id"], version=1, csrf="worker-csrf")
+
+        self.assertEqual(worker.patch(f"/sajilo-api/bookings/{another_jobs_booking}",
+                                     json={"status": "Cancelled"},
+                                     headers={"X-CSRF-Token": "worker-csrf"}).status_code, 404)
+        self.assertEqual(worker.patch(f"/sajilo-api/bookings/{completed_booking}",
+                                     json={"status": "Cancelled"},
+                                     headers={"X-CSRF-Token": "worker-csrf"}).status_code, 409)
 
 
 if __name__ == "__main__":

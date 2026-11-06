@@ -44,4 +44,4 @@ Leaflet loaded from pinned CDN (1.9.4) in index; OpenStreetMap tiles with attrib
 
 ## Local support and trust
 
-Public Sajilo helpline: `9641272924`, tap-to-call `tel:+919641272924`. Display the service area as Kalimpong, West Bengal, India. Use truthful reassurance: owner-approved providers, trackable bookings, indicative INR pricing, and booking contact/location details shared with the owner and assigned approved provider. Do not invent reviews, ratings, background/identity verification, support hours, or guarantees.
+Public Sajilo helpline: `+91 3552-355627`, tap-to-call `tel:+913552355627`. Display the service area as Kalimpong, West Bengal, India. Use truthful reassurance: owner-approved providers, trackable bookings, indicative INR pricing, and booking contact/location details shared with the owner and assigned approved provider. Do not invent reviews, ratings, background/identity verification, support hours, or guarantees.

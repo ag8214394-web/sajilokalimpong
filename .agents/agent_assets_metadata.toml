@@ -22,3 +22,17 @@ mtime_ms = 1791132647452
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/de909967-c680-41d4-a3c8-0e74cb792790/078176ed-c6bb-4f4c-8698-34b7cb8fef24"
 storage_version_token = "1791132711911176"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "yA_iO6Sl8dK1JOzBkJMMS"
+uri = "file://deliverables/sajilo-android/Sajilo-1.1.0.aab"
+type = "unspecified"
+title = "Sajilo Android app — AAB 1.1.0"
+description = "Release-signed Google Play upload bundle. Package app.sajilo.marketplace, version 1.1.0 (version code 2), new helpline +91 3552-355627. Bundle structure and release signature verified."
+logical_id = "c25db5a3-dc27-4fc8-9b0d-09aff3bc2d88"
+content_hash = "sha256:ee95b89e618797e864d9c52591b5a0dd26f0e06e79090f55306e5cbfbad70d18"
+size = 13528
+mtime_ms = 1793993674685
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/c25db5a3-dc27-4fc8-9b0d-09aff3bc2d88/ad78a557-34f8-49ac-9081-c0b424337366"
+storage_version_token = "1793993778749217"
+content_type = "application/octet-stream"

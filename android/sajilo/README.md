@@ -5,7 +5,7 @@ This is a native Android WebView container for the existing, real Sajilo web app
 ## Release identity
 - App: Sajilo
 - Package: `app.sajilo.marketplace`
-- Version: 1.0.0 (versionCode 1)
+- Version: 1.1.0 (versionCode 2)
 - Minimum Android: 7.0 / API 24
 - Target Android: 16 / API 36
 - Server: the published URL obtained from Replit's deployment service
@@ -20,13 +20,13 @@ Run `bash android/sajilo/build-release.sh` from the workspace root.
 The first run creates an upload key under `.local/signing/` (ignored by Git). Never generate a new key for routine updates. Keep a private backup of this key and your password. Use Play App Signing. Do not publish the key in the Library or source ZIP. Increment versionCode for every subsequent upload.
 
 ## Output
-- `deliverables/sajilo-android/Sajilo-1.0.0.aab`: upload this file to Play Console.
+- `deliverables/sajilo-android/Sajilo-1.1.0.aab`: upload this file to Play Console.
 
 The file exists only after a successful release build. Source code or an unsigned bundle is not an upload-ready substitute.
 
 ## Before a production release
 1. Test on a real Android phone: customer and provider sign-in, new booking, map pin, location permission refusal, booking tracking, helpline, Android back button and offline/retry.
-2. The current web app must remain publicly reachable over HTTPS. Web/backend changes still need to be published separately.
+2. The current web app must remain publicly reachable over HTTPS. Web/backend changes still need to be published separately. Android users must install this updated AAB to receive the new native help-line number in the offline screen.
 3. Add an accurate public privacy policy, required Data Safety answers, and account deletion in-app and via a public web page because the service creates accounts. Review actual handling of names, emails, phone numbers, job descriptions, addresses, precise location, provider profiles and booking records. Do not claim that the app collects no data.
 4. Provide Play reviewers with permitted app-access/test-account instructions. Do not publish actual account passwords in source.
 5. Complete the content rating, target audience, store listing, support email and developer verification in Play Console.

@@ -6,7 +6,7 @@ const app = $("#app");
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const icons = ["wrench", "hammer", "car", "zap", "snowflake", "paintbrush", "sparkles", "settings"];
 const ic = (n) => `<i data-lucide="${esc(icons.includes(n) ? n : "wrench")}" aria-hidden="true"></i>`;
-const PH = "9641272924", TEL = "tel:+919641272924";
+const PH = "+91 3552-355627", TEL = "tel:+913552355627";
 const LOCATION = "Kalimpong, West Bengal, India";
 const inr = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(n || 0));
 const fmt = (d) => new Date(d).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
@@ -39,7 +39,7 @@ function renderNav() {
   const u = S.user, p = location.pathname;
   const a = (h, t, c = "") => `<a href="${h}" data-link class="${c} ${p === h ? "on" : ""}">${t}</a>`;
   let h = a("/services", "Services") + a("/book", "Book a job") + `<a href="/#support" data-link>Help</a>`;
-  if (!u) h += a("/provider/login", "For providers") + a("/login", "Log in") + a("/signup", "Sign up", "cta");
+  if (!u) h += a("/provider/login", "For providers") + a("/login", "Log in") + a("/signup", "Sign up", "cta") + a("/owner-admin", "Admin");
   else {
     if (u.role === "customer") h += a("/dashboard", "My bookings");
     if (u.role === "provider") h += a("/provider/dashboard", "Provider desk");
@@ -258,10 +258,17 @@ async function providerDash() {
     let list; try { list = await api("/bookings"); } catch (e) { if (first) throw e; return; }
     const s = JSON.stringify(list); if (s === sig) return; sig = s;
     show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Provider desk</h1><p class="muted">Jobs approved by Sajilo and assigned to you, ${esc(S.user.name)}.</p><div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b, true)}<div id="m${b.id}" class="map sm" aria-label="Customer location for ${esc(b.reference)}"></div>
-    <div class="actions"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${b.latitude},${b.longitude}&travelmode=driving"><i data-lucide="navigation"></i> Get directions</a><a class="btn alt sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}"><i data-lucide="map"></i> Full map</a>
-    ${b.status === "Approved" ? `<button class="btn gold sm" data-st="Accepted" data-id="${b.id}">Accept job</button>` : ""}${b.status === "Accepted" ? `<button class="btn gold sm" data-st="Completed" data-id="${b.id}">Mark completed</button>` : ""}</div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="briefcase"></i></div><h2>No assigned jobs</h2><p>When the owner approves a booking and assigns it to you, it will show up here.</p></div>`}</div></div>`);
+  <div class="actions"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${b.latitude},${b.longitude}&travelmode=driving"><i data-lucide="navigation"></i> Get directions</a><a class="btn alt sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}"><i data-lucide="map"></i> Full map</a>
+  ${b.status === "Approved" ? `<button class="btn gold sm" data-st="Accepted" data-id="${b.id}">Accept job</button>` : ""}${["Approved", "Accepted"].includes(b.status) ? `<button class="btn danger sm" data-st="Cancelled" data-id="${b.id}">Cancel job</button>` : ""}${b.status === "Accepted" ? `<button class="btn gold sm" data-st="Completed" data-id="${b.id}">Mark completed</button>` : ""}</div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="briefcase"></i></div><h2>No assigned jobs</h2><p>Jobs assigned by the Sajilo admin appear here. Accept or cancel a booking, then mark accepted jobs complete.</p></div>`}</div></div>`);
     list.forEach((b) => { const el = $("#m" + b.id); if (!el) return; const m = L.map(el, { scrollWheelZoom: false }).setView([b.latitude, b.longitude], 15); L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(m); L.marker([b.latitude, b.longitude]).addTo(m); maps.push(m); });
-    app.querySelectorAll("[data-st]").forEach((bt) => bt.onclick = async () => { if (busy) return; busy = true; bt.disabled = true; try { await api("/bookings/" + bt.dataset.id, { method: "PATCH", body: { status: bt.dataset.st } }); toast("Job " + bt.dataset.st.toLowerCase() + "."); sig = ""; } catch (e) { toast(e.message); } finally { busy = false; draw(false); } });
+    app.querySelectorAll("[data-st]").forEach((bt) => bt.onclick = async () => {
+      if (busy) return;
+      if (bt.dataset.st === "Cancelled" && !confirm("Cancel this booking? The customer and Sajilo admin will see it as cancelled.")) return;
+      busy = true; bt.disabled = true;
+      try { await api("/bookings/" + bt.dataset.id, { method: "PATCH", body: { status: bt.dataset.st } }); toast(bt.dataset.st === "Cancelled" ? "Booking cancelled." : "Job " + bt.dataset.st.toLowerCase() + "."); sig = ""; }
+      catch (e) { toast(e.message); }
+      finally { busy = false; draw(false); }
+    });
   };
   await draw(true); poll(() => draw(false));
 }

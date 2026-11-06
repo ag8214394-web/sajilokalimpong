@@ -62,7 +62,7 @@ def list_bookings():
     if role == "customer":
         where, args = " WHERE b.customer_id=?", (g.user["id"],)
     elif role == "provider":
-        where, args = " WHERE b.provider_id=? AND b.status IN ('Approved','Accepted','Completed')", (g.user["id"],)
+        where, args = " WHERE b.provider_id=? AND b.status IN ('Approved','Accepted','Completed','Cancelled')", (g.user["id"],)
     else:
         where, args = "", ()
     rows = get_db().execute(BOOKING_SELECT + where + " ORDER BY b.id DESC", args).fetchall()
@@ -115,8 +115,8 @@ def create_booking():
 @require_role("provider")
 def provider_update(booking_id):
     status = body().get("status")
-    if status not in ("Accepted", "Completed"):
-        raise APIError("Choose Accepted or Completed.")
+    if status not in ("Accepted", "Completed", "Cancelled"):
+        raise APIError("Choose Accepted, Completed or Cancelled.")
     db = get_db()
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -124,8 +124,13 @@ def provider_update(booking_id):
                          (booking_id, g.user["id"])).fetchone()
         if not row:
             raise APIError("Booking not found.", 404)
-        required_previous = "Approved" if status == "Accepted" else "Accepted"
-        if row["status"] != required_previous:
-            raise APIError(f"Only {required_previous.lower()} bookings can be marked {status.lower()}.", 409)
+        allowed_previous = {
+            "Accepted": ("Approved",),
+            "Completed": ("Accepted",),
+            "Cancelled": ("Approved", "Accepted"),
+        }[status]
+        if row["status"] not in allowed_previous:
+            expected = " or ".join(value.lower() for value in allowed_previous)
+            raise APIError(f"Only {expected} bookings can be marked {status.lower()}.", 409)
         db.execute("UPDATE bookings SET status=? WHERE id=?", (status, booking_id))
     return jsonify(booking_record(booking_id))
