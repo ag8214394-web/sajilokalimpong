@@ -162,8 +162,8 @@ public final class MainActivity extends Activity {
         });
         panel.addView(retry);
         Button call = new Button(this);
-        call.setText("Call help line: 9641272924");
-        call.setOnClickListener(v -> openExternal(Uri.parse("tel:9641272924")));
+        call.setText("Call help line: +91 3552-355627");
+        call.setOnClickListener(v -> openExternal(Uri.parse("tel:+913552355627")));
         panel.addView(call);
         panel.setVisibility(View.GONE);
         return panel;
