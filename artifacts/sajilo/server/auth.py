@@ -1,7 +1,6 @@
-import sqlite3
 from flask import Blueprint, jsonify, session, g
 from werkzeug.security import generate_password_hash
-from .database import get_db, public_user
+from .database import IntegrityError, get_db, public_user
 from .security import (APIError, body, text, email, phone, password, integer,
                        login, csrf_token, check_login_limit, verify_password, require_role)
 
@@ -43,7 +42,7 @@ def register():
             if profile:
                 db.execute("INSERT INTO provider_profiles(user_id,category_id,city,experience,bio) VALUES (?,?,?,?,?)",
                            (uid, *profile))
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         raise APIError("An account with this email already exists.", 409)
     row = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
     if role == "customer":
@@ -64,7 +63,7 @@ def sign_in():
     if role not in ("customer", "provider"):
         raise APIError("Choose the correct sign-in portal.")
     check_login_limit(address)
-    row = get_db().execute("SELECT * FROM users WHERE email=? AND role=?", (address, role)).fetchone()
+    row = get_db().execute("SELECT * FROM users WHERE lower(email)=lower(?) AND role=?", (address, role)).fetchone()
     if not verify_password(row, secret):
         raise APIError("Email or password is incorrect.", 401)
     if row["status"] == "pending":
@@ -87,7 +86,7 @@ def owner_login():
     username = text(data, "username", 1, 100).lower()
     secret = password(data, minimum=1)
     check_login_limit(username, "owner")
-    row = get_db().execute("SELECT * FROM users WHERE email=? AND role='admin'", (username,)).fetchone()
+    row = get_db().execute("SELECT * FROM users WHERE lower(email)=lower(?) AND role='admin'", (username,)).fetchone()
     if not verify_password(row, secret):
         raise APIError("Username or password is incorrect.", 401)
     return jsonify(user=login(row))

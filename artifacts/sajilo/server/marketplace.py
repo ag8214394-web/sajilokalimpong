@@ -31,12 +31,12 @@ def providers():
     search = request.args.get("q", "").strip()[:100]
     category = request.args.get("category_id", "")
     if city:
-        query += " AND instr(lower(p.city),lower(?))>0"
+        query += " AND strpos(lower(p.city),lower(?))>0"
         if city.casefold() == "kalimpong, west bengal, india":
             city = "Kalimpong"
         args.append(city)
     if search:
-        query += " AND (instr(lower(u.name),lower(?))>0 OR instr(lower(c.name),lower(?))>0)"
+        query += " AND (strpos(lower(u.name),lower(?))>0 OR strpos(lower(c.name),lower(?))>0)"
         args += [search, search]
     if category:
         query += " AND p.category_id=?"

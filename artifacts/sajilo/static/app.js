@@ -291,10 +291,10 @@ async function owner() {
     };
     return;
   }
-  let tab = owner.tab || "bookings", sum, bks, pvs, dirty = false, bindRows = () => {}; await ensureRef();
+  let tab = owner.tab || "bookings", sum, bks, pvs, cus, dirty = false, bindRows = () => {}; await ensureRef();
   app.oninput = (e) => { if (e.target.closest("[data-cf]") || /^b[sp]\d+$/.test(e.target.id)) dirty = true; };
   app.onchange = app.oninput;
-  const fetchAll = async () => { [sum, bks, pvs, S.categories] = await Promise.all([api("/owner/summary"), api("/bookings"), api("/owner/providers"), api("/categories")]); };
+  const fetchAll = async () => { [sum, bks, pvs, cus, S.categories] = await Promise.all([api("/owner/summary"), api("/bookings"), api("/owner/providers"), api("/owner/customers"), api("/categories")]); };
   const ST = ["Pending", "Approved", "Completed", "Cancelled"];
   const bkRow = (b) => {
     const elig = pvs.filter((p) => p.status === "approved" && p.category_id === b.category_id), locked = b.status === "Completed";
@@ -316,6 +316,7 @@ async function owner() {
   };
   const provView = () => pvs.length ? pvs.map((p) => `<article class="card bk"><div class="bk-top"><strong>${esc(p.name)}</strong><span class="badge s-${esc(p.status)}">${esc(p.status)}</span></div><div class="meta"><span>${esc(p.category_name)}</span><span>${esc(p.city)}</span><span>${Number(p.experience)} yrs</span><span>${esc(p.email)}</span><span>${esc(p.mobile)}</span></div><p style="margin:0">${esc(p.bio)}</p><div class="actions">${p.status !== "approved" ? `<button class="btn sm" data-pv="approved" data-id="${p.id}">Approve</button>` : ""}${p.status !== "rejected" ? `<button class="btn alt sm" data-pv="rejected" data-id="${p.id}">Reject</button>` : ""}</div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No provider applications</h3><p>Applications from the provider registration page will land here.</p></div>`;
   const catForm = (c = {}) => `<form class="card" data-cf="${c.id || ""}"><h3>${c.id ? "Edit " + esc(c.name) : "Add category"}</h3><div class="field"><label>Name<input name="name" value="${esc(c.name || "")}" required></label></div><div class="field"><label>Description<textarea name="description" rows="2" required>${esc(c.description || "")}</textarea></label></div><div class="row2"><div class="field"><label>Icon<select name="icon">${icons.map((i) => `<option ${i === c.icon ? "selected" : ""}>${i}</option>`).join("")}</select></label></div><div class="field"><label>Base price (INR ₹)<input name="base_price" type="number" min="0" step="0.01" value="${c.base_price ?? ""}" required></label></div></div><div class="actions"><button class="btn sm">${c.id ? "Save changes" : "Add category"}</button>${c.id ? `<button type="button" class="btn alt sm" data-cancel>Cancel</button>` : ""}</div></form>`;
+  const custView = () => cus.length ? cus.map((c) => `<article class="card bk"><div class="bk-top"><strong>${esc(c.name)}</strong><span class="badge">${Number(c.booking_count)} booking(s)</span></div><div class="meta"><span>${esc(c.email)}</span><span>${esc(c.mobile)}</span>${c.last_phone ? `<span>Booking phone: ${esc(c.last_phone)}</span>` : ""}${c.last_address ? `<span>${esc(c.last_address)}</span>` : ""}<span>Joined ${esc((c.created_at || "").slice(0, 10))}</span></div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No customers yet</h3><p>Customer sign-ups will appear here with their contact details.</p></div>`;
   const catView = () => `<div class="grid" style="align-items:start">${catForm()}${S.categories.map((c) => `<div class="card"><div class="ico">${ic(c.icon)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><p class="price">${inr(c.base_price)} &middot; ${c.provider_count} provider(s)</p><div class="actions"><button class="btn alt sm" data-edit="${c.id}"><i data-lucide="pencil"></i> Edit</button><button class="btn danger sm" data-del="${c.id}"><i data-lucide="trash-2"></i> Delete</button></div></div>`).join("")}</div>`;
    const addProvider = () => {
      if (dirty && !confirm("Adding a provider will discard unsaved changes after creation. Continue?")) return;
@@ -367,9 +368,9 @@ async function owner() {
      dl.showModal(); $("#provider-name", dl).focus();
    };
    const draw = () => {
-    owner.tab = tab; const tabs = [["bookings", "Bookings"], ["providers", "Providers"], ["categories", "Categories"]];
+    owner.tab = tab; const tabs = [["bookings", "Bookings"], ["providers", "Providers"], ["customers", "Customers"], ["categories", "Categories"]];
      show(`<div class="wrap page-head"><div class="bk-top"><h1 style="font-size:clamp(2rem,5vw,3rem)">Owner desk</h1><button class="btn" id="add-provider"><i data-lucide="user-plus"></i> Add Provider</button></div><div class="stats">${[["Total bookings", sum.total_bookings], ["Pending", sum.pending_bookings], ["Completed", sum.completed_bookings], ["Providers to review", sum.pending_providers], ["Approved providers", sum.approved_providers], ["Customers", sum.total_customers]].map(([l, n]) => `<div class="stat"><b>${n}</b>${l}</div>`).join("")}</div>
-    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-tab="${k}">${l}</button>`).join("")}</div><div class="list" id="tv">${tab === "bookings" ? bookingsView() : tab === "providers" ? provView() : catView()}</div></div>`);
+    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-tab="${k}">${l}</button>`).join("")}</div><div class="list" id="tv">${tab === "bookings" ? bookingsView() : tab === "providers" ? provView() : tab === "customers" ? custView() : catView()}</div></div>`);
      $("#add-provider").onclick = addProvider;
      app.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { if (dirty && !confirm("Discard unsaved changes?")) return; dirty = false; tab = b.dataset.tab; draw(); });
     const act = async (fn, msg) => { if (busy) return; busy = true; try { await fn(); await fetchAll(); dirty = false; toast(msg); draw(); } catch (e) { toast(e.message); } finally { busy = false; } };

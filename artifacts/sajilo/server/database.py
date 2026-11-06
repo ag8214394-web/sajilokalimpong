@@ -1,12 +1,19 @@
-"""SQLite persistence for Sajilo. No demo identities or booking data are seeded."""
+"""PostgreSQL persistence for Sajilo. No demo identities or booking data are seeded.
+
+The schema lives in schema.sql (applied to the development database; Publish carries it
+to production). Startup only seeds the required service categories and the owner login.
+"""
 import os
-import sqlite3
+import re
+import psycopg
 from pathlib import Path
 from flask import g
 from werkzeug.security import generate_password_hash
 
 ROOT = Path(__file__).resolve().parents[1]
-DB_PATH = Path(os.environ.get("SAJILO_DB_PATH", str(ROOT / ".data" / "sajilo.sqlite3")))
+SCHEMA_FILE = Path(__file__).with_name("schema.sql")
+IntegrityError = psycopg.errors.IntegrityError
+ID_TABLES = ("users", "bookings", "categories")
 
 CATEGORIES = [
     ("Plumbing", "Leaking taps, blocked drains and everything in between.", "wrench", 500),
@@ -20,99 +27,125 @@ CATEGORIES = [
 ]
 
 
+class Row(dict):
+    """Dict row that also supports positional access, e.g. fetchone()[0]."""
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+def _row_factory(cursor):
+    names = [column.name for column in cursor.description] if cursor.description else []
+    return lambda values: Row(zip(names, values))
+
+
+class Cursor:
+    def __init__(self, cursor, lastrowid=None):
+        self._cursor = cursor
+        self.lastrowid = lastrowid
+
+    @property
+    def rowcount(self):
+        return self._cursor.rowcount
+
+    def fetchone(self):
+        return self._cursor.fetchone()
+
+    def fetchall(self):
+        return self._cursor.fetchall()
+
+    def __iter__(self):
+        return iter(self._cursor)
+
+
+class Connection:
+    """Small sqlite-style wrapper: ? placeholders, lastrowid, `with db:` commits/rolls back."""
+
+    def __init__(self, conn, close_on_exit=True):
+        self._conn = conn
+        self._close_on_exit = close_on_exit
+
+    def execute(self, sql, params=()):
+        statement = sql.strip()
+        if statement.upper() == "BEGIN IMMEDIATE":
+            # Serialise write transactions, as SQLite's BEGIN IMMEDIATE did.
+            return Cursor(self._conn.execute("SELECT pg_advisory_xact_lock(727401)"))
+        wants_id = re.match(r"INSERT\s+INTO\s+(\w+)", statement, re.I)
+        wants_id = bool(wants_id and wants_id.group(1).lower() in ID_TABLES)
+        if params:
+            statement = statement.replace("%", "%%").replace("?", "%s")
+        if wants_id:
+            statement += " RETURNING id"
+        cursor = self._conn.execute(statement, tuple(params) if params else None)
+        if wants_id:
+            return Cursor(cursor, cursor.fetchone()["id"])
+        return Cursor(cursor)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, _exc, _tb):
+        if exc_type is None:
+            self._conn.commit()
+        else:
+            self._conn.rollback()
+        if self._close_on_exit:
+            self._conn.close()
+        return False
+
+
 def connect():
-    conn = sqlite3.connect(DB_PATH, timeout=20)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA busy_timeout=20000")
-    return conn
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL must be configured before starting Sajilo.")
+    options = {}
+    schema = os.environ.get("SAJILO_DB_SCHEMA")  # isolated schema, used by tests
+    if schema:
+        if not re.fullmatch(r"[a-z_][a-z0-9_]*", schema):
+            raise RuntimeError("Invalid SAJILO_DB_SCHEMA.")
+        options["options"] = f"-c search_path={schema}"
+    return Connection(psycopg.connect(url, row_factory=_row_factory, **options))
 
 
 def get_db():
     if "db" not in g:
         g.db = connect()
+        g.db._close_on_exit = False  # request-scoped; closed by close_db
     return g.db
 
 
 def close_db(_error=None):
     conn = g.pop("db", None)
     if conn is not None:
+        conn.rollback()
         conn.close()
 
 
 def initialize():
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    """Seed required reference data and the owner login. Schema comes from schema.sql."""
     with connect() as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.executescript("""
-        CREATE TABLE IF NOT EXISTS categories (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-            description TEXT NOT NULL,
-            icon TEXT NOT NULL,
-            base_price REAL NOT NULL CHECK(base_price >= 0)
-        );
-        CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            email TEXT NOT NULL UNIQUE COLLATE NOCASE,
-            mobile TEXT NOT NULL,
-            password_hash TEXT NOT NULL,
-            role TEXT NOT NULL CHECK(role IN ('customer','provider','admin')),
-            status TEXT NOT NULL CHECK(status IN ('pending','approved','rejected')),
-            must_change_password INTEGER NOT NULL DEFAULT 0,
-            auth_version INTEGER NOT NULL DEFAULT 1,
-            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
-        );
-        CREATE TABLE IF NOT EXISTS provider_profiles (
-            user_id INTEGER PRIMARY KEY REFERENCES users(id),
-            category_id INTEGER NOT NULL REFERENCES categories(id),
-            city TEXT NOT NULL,
-            experience INTEGER NOT NULL CHECK(experience >= 0),
-            bio TEXT NOT NULL DEFAULT ''
-        );
-        CREATE TABLE IF NOT EXISTS bookings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            customer_id INTEGER NOT NULL REFERENCES users(id),
-            category_id INTEGER NOT NULL REFERENCES categories(id),
-            provider_id INTEGER REFERENCES users(id),
-            phone TEXT NOT NULL,
-            address TEXT NOT NULL,
-            city TEXT NOT NULL,
-            scheduled_at TEXT NOT NULL,
-            latitude REAL NOT NULL CHECK(latitude BETWEEN -90 AND 90),
-            longitude REAL NOT NULL CHECK(longitude BETWEEN -180 AND 180),
-            notes TEXT NOT NULL DEFAULT '',
-            status TEXT NOT NULL DEFAULT 'Pending'
-                CHECK(status IN ('Pending','Approved','Accepted','Completed','Cancelled')),
-            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ','now'))
-        );
-        CREATE INDEX IF NOT EXISTS bookings_customer_idx ON bookings(customer_id);
-        CREATE INDEX IF NOT EXISTS bookings_provider_idx ON bookings(provider_id,status);
-        CREATE TABLE IF NOT EXISTS login_attempts (
-            key TEXT NOT NULL,
-            attempted_at INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS login_attempts_key_idx ON login_attempts(key,attempted_at);
-        CREATE TABLE IF NOT EXISTS settings (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL
-        );
-        """)
-        if not conn.execute("SELECT 1 FROM settings WHERE key='initialized'").fetchone():
-            conn.execute("BEGIN IMMEDIATE")
-            for values in CATEGORIES:
-                conn.execute(
-                    "INSERT OR IGNORE INTO categories(name,description,icon,base_price) VALUES (?,?,?,?)",
-                    values,
-                )
-            conn.execute("""
-                INSERT OR IGNORE INTO users
-                    (name,email,mobile,password_hash,role,status,must_change_password)
-                VALUES (?,?,?,?,?,?,?)
-            """, ("Sajilo Owner", "admin", "", generate_password_hash("ChangeMe123"), "admin", "approved", 1))
-            conn.execute("INSERT OR IGNORE INTO settings VALUES ('initialized','1')")
-            conn.commit()
+        conn.execute("SELECT pg_advisory_xact_lock(727402)")
+        if conn.execute("SELECT 1 FROM settings WHERE key='initialized'").fetchone():
+            return
+        for values in CATEGORIES:
+            conn.execute("INSERT INTO categories(name,description,icon,base_price) VALUES (?,?,?,?) "
+                         "ON CONFLICT DO NOTHING", values)
+        conn.execute("""
+            INSERT INTO users(name,email,mobile,password_hash,role,status,must_change_password)
+            VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING
+        """, ("Sajilo Owner", "admin", "", generate_password_hash("ChangeMe123"), "admin", "approved", 1))
+        conn.execute("INSERT INTO settings VALUES ('initialized','1') ON CONFLICT DO NOTHING")
 
 
 def public_user(row):

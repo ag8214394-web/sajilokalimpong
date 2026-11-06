@@ -1,7 +1,6 @@
-import sqlite3
 from flask import Blueprint, jsonify
 from werkzeug.security import generate_password_hash
-from .database import get_db, categories, provider_record, booking_record
+from .database import IntegrityError, get_db, categories, provider_record, booking_record
 from .security import APIError, body, text, number, integer, email, phone, password, require_role
 from .marketplace import approved_provider
 
@@ -23,6 +22,22 @@ def summary():
         approved_providers=providers.get("approved", 0),
         total_customers=db.execute("SELECT COUNT(*) FROM users WHERE role='customer'").fetchone()[0],
     )
+
+
+@owner.get("/customers")
+@require_role("admin")
+def customers():
+    rows = get_db().execute("""
+        SELECT u.id,u.name,u.email,u.mobile,u.created_at,
+               COUNT(b.id) AS booking_count,
+               MAX(b.created_at) AS last_booking_at,
+               (SELECT address||', '||city FROM bookings WHERE customer_id=u.id ORDER BY id DESC LIMIT 1)
+                   AS last_address,
+               (SELECT phone FROM bookings WHERE customer_id=u.id ORDER BY id DESC LIMIT 1) AS last_phone
+        FROM users u LEFT JOIN bookings b ON b.customer_id=u.id
+        WHERE u.role='customer' GROUP BY u.id ORDER BY u.id DESC
+    """).fetchall()
+    return jsonify([dict(row) for row in rows])
 
 
 @owner.get("/providers")
@@ -82,7 +97,7 @@ def create_provider():
                 INSERT INTO provider_profiles(user_id,category_id,city,experience,bio)
                 VALUES (?,?,?,?,?)
             """, (uid, category_id, city, experience, bio))
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         raise APIError("An account with this email already exists.", 409)
     return jsonify(provider_record(uid, private=True)), 201
 
@@ -144,7 +159,7 @@ def create_category():
         with get_db() as db:
             cursor = db.execute("INSERT INTO categories(name,description,icon,base_price) VALUES (?,?,?,?)", values)
             cid = cursor.lastrowid
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         raise APIError("A category with this name already exists.", 409)
     return jsonify(next(c for c in categories() if c["id"] == cid)), 201
 
@@ -159,7 +174,7 @@ def update_category(category_id):
                                 (*values, category_id))
             if cursor.rowcount == 0:
                 raise APIError("Category not found.", 404)
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         raise APIError("A category with this name already exists.", 409)
     return jsonify(next(c for c in categories() if c["id"] == category_id))
 
@@ -173,6 +188,6 @@ def delete_category(category_id):
             cursor = db.execute("DELETE FROM categories WHERE id=?", (category_id,))
             if cursor.rowcount == 0:
                 raise APIError("Category not found.", 404)
-    except sqlite3.IntegrityError:
+    except IntegrityError:
         raise APIError("This category is used by providers or bookings and cannot be deleted.", 409)
     return jsonify(message="Category deleted.")
