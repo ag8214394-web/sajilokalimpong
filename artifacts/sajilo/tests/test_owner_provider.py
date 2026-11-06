@@ -1,9 +1,9 @@
 """Regression checks using an isolated temporary database, never live records."""
 import sys
-import tempfile
+import os
 import unittest
+import uuid
 from pathlib import Path
-from unittest.mock import patch
 from werkzeug.security import generate_password_hash
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -13,11 +13,14 @@ from werkzeug.security import check_password_hash
 
 class OwnerProviderTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.db_patch = patch.object(database, "DB_PATH", Path(self.tmp.name) / "test.sqlite3")
-        self.db_patch.start()
-        self.addCleanup(self.db_patch.stop)
+        schema = "test_" + uuid.uuid4().hex[:12]
+        os.environ.pop("SAJILO_DB_SCHEMA", None)
+        with database.connect() as db:
+            db.execute(f"CREATE SCHEMA {schema}")
+        os.environ["SAJILO_DB_SCHEMA"] = schema
+        self.addCleanup(self.drop_schema, schema)
+        with database.connect() as db:
+            db._conn.execute(database.SCHEMA_FILE.read_text())
         from app import create_app
         self.app = create_app()
         self.app.config.update(TESTING=True, SESSION_COOKIE_SECURE=False)
@@ -31,6 +34,28 @@ class OwnerProviderTests(unittest.TestCase):
                          mobile="9876543210", password="TestProviderOnly123!",
                          category_id=1, city="Kalimpong", experience=3,
                          bio="Plumbing services", status="approved")
+
+    @staticmethod
+    def drop_schema(schema):
+        os.environ.pop("SAJILO_DB_SCHEMA", None)
+        with database.connect() as db:
+            db.execute(f"DROP SCHEMA {schema} CASCADE")
+
+    def test_admin_sees_stored_customer_data(self):
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('Test Customer','customer@example.test','9876543211','x','customer','approved')
+            """).lastrowid
+        self.add_booking(None, customer_id, "Pending")
+        rows = self.client.get("/sajilo-api/owner/customers").json
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["email"], "customer@example.test")
+        self.assertEqual(rows[0]["booking_count"], 1)
+        self.assertEqual(rows[0]["last_phone"], "9876543210")
+        self.assertNotIn("password_hash", rows[0])
+        anonymous = self.app.test_client()
+        self.assertEqual(anonymous.get("/sajilo-api/owner/customers").status_code, 401)
 
     def post(self, **changes):
         return self.client.post("/sajilo-api/owner/providers",

@@ -1,7 +1,7 @@
 kind = "web"
 previewPath = "/"
 title = "Sajilo"
-description = "A Flask and SQLite local service marketplace with customer bookings, approved providers, and a secure owner portal."
+description = "A Flask and PostgreSQL local service marketplace with customer bookings, approved providers, and a secure owner portal."
 version = "1.0.0"
 id = "artifacts/sajilo"
 router = "path"
