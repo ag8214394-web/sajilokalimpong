@@ -1,2 +1,3 @@
 - [Android release handoff](android-release-handoff.md) — Sajilo's owner wants an AAB for manual Play Console upload, not account connection.
 - [Sajilo database](sajilo-database.md) — PostgreSQL via wrapper; schema.sql applied to dev, Publish migrates prod.
+- [WhatsApp OTP and notifications](whatsapp-otp.md) — connector proxy via raw HTTP; test number limits; templates pending.

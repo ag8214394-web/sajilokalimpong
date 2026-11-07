@@ -63,3 +63,29 @@ def send_otp(phone_digits, code):
     except Exception as e:  # network/identity problems must not break the request
         log.error("WhatsApp OTP failed: %s", e)
     return False
+
+
+UPDATE_TEMPLATE = os.environ.get("WHATSAPP_UPDATE_TEMPLATE", "sajilo_booking_update")
+
+
+def send_update(phone_digits, message):
+    """Best-effort booking status message (template with one text variable). Runs in the background."""
+    if not configured() or not phone_digits:
+        return
+    import threading
+
+    def run():
+        payload = {"messaging_product": "whatsapp", "to": phone_digits, "type": "template",
+                   "template": {"name": UPDATE_TEMPLATE, "language": {"code": "en"}, "components": [
+                       {"type": "body", "parameters": [{"type": "text", "text": message[:500]}]}]}}
+        url = f"{_audience()}/api/v2/proxy/{GRAPH}/{os.environ['WHATSAPP_PHONE_NUMBER_ID']}/messages"
+        try:
+            req = urllib.request.Request(url, method="POST", data=json.dumps(payload).encode(), headers={
+                "Content-Type": "application/json", "Accept": "application/json",
+                "Connector-Name": "whatsapp-business", **_identity_headers()})
+            urllib.request.urlopen(req, timeout=15).close()
+        except urllib.error.HTTPError as e:
+            log.error("WhatsApp update rejected: %s %s", e.code, e.read()[:300])
+        except Exception as e:
+            log.error("WhatsApp update failed: %s", e)
+    threading.Thread(target=run, daemon=True).start()

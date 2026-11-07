@@ -174,6 +174,27 @@ class OwnerProviderTests(unittest.TestCase):
         login = guest.post("/sajilo-api/owner/login", headers=h, json=dict(username="admin", password="BrandNewOwner123!"))
         self.assertEqual(login.status_code, 200)
 
+    def test_customer_cancel_and_provider_rating(self):
+        provider = self.post().json
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('Test Customer','customer@example.test','9876543211','x','customer','approved')
+            """).lastrowid
+        done = self.add_booking(provider["id"], customer_id, "Completed")
+        active = self.add_booking(provider["id"], customer_id, "Approved")
+        with database.connect() as db:
+            db.execute("UPDATE bookings SET rating=4 WHERE id=?", (done,))
+        listed = self.app.test_client().get("/sajilo-api/providers").json[0]
+        self.assertEqual((listed["avg_rating"], listed["rating_count"]), (4.0, 1))
+        customer = self.app.test_client()
+        with customer.session_transaction() as session:
+            session.update(uid=customer_id, version=1, csrf="c")
+        h = {"X-CSRF-Token": "c"}
+        self.assertEqual(customer.post(f"/sajilo-api/bookings/{done}/cancel", headers=h).status_code, 409)
+        self.assertEqual(customer.post(f"/sajilo-api/bookings/{active}/cancel", headers=h).json["status"], "Cancelled")
+        self.assertEqual(self.client.post(f"/sajilo-api/bookings/{active}/cancel", headers=self.headers).status_code, 403)
+
     def post(self, **changes):
         return self.client.post("/sajilo-api/owner/providers",
                                 json={**self.data, **changes}, headers=self.headers)

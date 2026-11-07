@@ -4,7 +4,7 @@ import secrets
 import time
 from .database import IntegrityError, get_db, categories, provider_record, booking_record
 from .security import APIError, body, text, number, integer, email, phone, phone_key, password, require_role
-from .marketplace import approved_provider
+from .marketplace import approved_provider, notify_customer
 
 owner = Blueprint("owner", __name__, url_prefix="/sajilo-api/owner")
 MAX_IMAGE_BYTES = 1024 * 1024
@@ -157,6 +157,9 @@ def update_booking(booking_id):
             price = None if data["price"] is None else number(data, "price", 0, 1000000)
         db.execute("UPDATE bookings SET provider_id=?,status=?,price=? WHERE id=?",
                    (provider_id, status, price, booking_id))
+    if status != row["status"]:
+        notify_customer(booking_id, {"Approved": "approved. A provider is assigned to your job.", "Completed": "the work is marked complete. Please rate it in the app.",
+                                     "Cancelled": "this booking was cancelled by Sajilo.", "Pending": "is back in review."}.get(status, f"status is now {status}."))
     return jsonify(booking_record(booking_id, keep_code=True))
 
 

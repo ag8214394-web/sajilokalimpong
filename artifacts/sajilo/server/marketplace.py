@@ -2,9 +2,17 @@ import secrets
 from datetime import datetime, timezone, timedelta
 from flask import Blueprint, Response, jsonify, request, g
 from .database import get_db, categories, provider_record, BOOKING_SELECT, booking_data, booking_record
+from . import whatsapp
 from .security import APIError, body, text, phone, integer, number, require_role, check_login_limit
 
 marketplace = Blueprint("marketplace", __name__, url_prefix="/sajilo-api")
+
+
+def notify_customer(booking_id, text_message):
+    row = get_db().execute("""SELECT u.phone_key,b.id FROM bookings b JOIN users u ON u.id=b.customer_id
+                              WHERE b.id=?""", (booking_id,)).fetchone()
+    if row:
+        whatsapp.send_update(row["phone_key"], f"Booking SJL-{row['id']:05d}: {text_message}")
 
 
 @marketplace.get("/healthz")
@@ -154,7 +162,27 @@ def provider_update(booking_id):
             raise APIError(f"Only {expected} bookings can be marked {status.lower()}.", 409)
         db.execute("UPDATE bookings SET status=?,completion_code=CASE WHEN ?='Completed' THEN NULL ELSE completion_code END WHERE id=?",
                    (status, status, booking_id))
+    messages = {"Accepted": "your provider has accepted the job.", "Completed": "the work is marked complete. Please rate it in the app.",
+                "Cancelled": "the provider cancelled this booking. Sajilo will help you."}
+    notify_customer(booking_id, messages[status])
     return jsonify(booking_record(booking_id))
+
+
+@marketplace.post("/bookings/<int:booking_id>/cancel")
+@require_role("customer")
+def customer_cancel(booking_id):
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT status FROM bookings WHERE id=? AND customer_id=?",
+                         (booking_id, g.user["id"])).fetchone()
+        if not row:
+            raise APIError("Booking not found.", 404)
+        if row["status"] not in ("Pending", "Approved", "Accepted"):
+            raise APIError("Only active bookings can be cancelled.", 409)
+        db.execute("UPDATE bookings SET status='Cancelled',completion_code=NULL WHERE id=?", (booking_id,))
+    return jsonify(booking_record(booking_id, keep_code=True))
+
 
 @marketplace.post("/bookings/<int:booking_id>/feedback")
 @require_role("customer")
