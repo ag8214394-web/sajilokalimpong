@@ -55,6 +55,7 @@ async function logout() {
   try { const wasAdmin = S.user.role === "admin"; await api("/auth/logout", { method: "POST" }); await loadSession(); go(wasAdmin ? "/" : "/"); toast("Logged out."); } catch (e) { toast(e.message); }
 }
 
+const IN_APP = /; wv\)/.test(navigator.userAgent); // Android app WebView: open on login, then services
 function go(path) { history.pushState({}, "", path); route(); }
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a[data-link]");
@@ -83,6 +84,7 @@ async function route() {
   renderNav();
   skeleton();
   try { await ensureRef(); } catch (e) { return retry(e.message, route); }
+  if (p === "/" && !S.user && IN_APP) { history.replaceState({}, "", "/login"); return route(); }
   const f = routes[p];
   const pageNames = {"/":"Trusted local help in Kalimpong", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal"};
   document.title = (pageNames[p] || "Page not found") + " — Sajilo";
@@ -174,7 +176,7 @@ function authPage(role, mode) {
       await loadSession();
       if (signup && prov) return show(`<div class="auth"><div class="empty"><div class="ico"><i data-lucide="clipboard-check"></i></div><h2>Application submitted</h2><p>${esc(r.message || "Our team will review your details. You will be able to log in once approved.")}</p><a class="btn" href="/" data-link>Back home</a></div></div>`);
       toast(signup ? "Welcome to Sajilo." : "Logged in.");
-      go(prov ? "/provider/dashboard" : sessionStorage.getItem("next") || "/dashboard"); sessionStorage.removeItem("next");
+      go(prov ? "/provider/dashboard" : sessionStorage.getItem("next") || (IN_APP ? "/services" : "/dashboard")); sessionStorage.removeItem("next");
     } catch (er) { $("#msg").innerHTML = errBox(er.message); icons_(); } finally { busy = false; btn.disabled = false; }
   };
 }
