@@ -103,10 +103,10 @@ def create_booking():
             approved_provider(db, provider_id, category_id)
         cursor = db.execute("""
             INSERT INTO bookings
-            (customer_id,category_id,provider_id,phone,address,city,scheduled_at,latitude,longitude,notes)
-            VALUES (?,?,?,?,?,?,?,?,?,?)
+            (customer_id,category_id,provider_id,phone,address,city,scheduled_at,latitude,longitude,notes,price)
+            VALUES (?,?,?,?,?,?,?,?,?,?,(SELECT base_price FROM categories WHERE id=?))
         """, (g.user["id"], category_id, provider_id, contact, address, city,
-              date.isoformat().replace("+00:00", "Z"), lat, lng, notes))
+              date.isoformat().replace("+00:00", "Z"), lat, lng, notes, category_id))
         bid = cursor.lastrowid
     return jsonify(booking_record(bid)), 201
 

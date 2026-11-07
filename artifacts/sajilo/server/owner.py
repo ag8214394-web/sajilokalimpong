@@ -106,7 +106,7 @@ def create_provider():
 @require_role("admin")
 def update_booking(booking_id):
     data = body()
-    if not any(key in data for key in ("status", "provider_id")):
+    if not any(key in data for key in ("status", "provider_id", "price")):
         raise APIError("Select a booking action.")
     db = get_db()
     with db:
@@ -137,7 +137,11 @@ def update_booking(booking_id):
         # Reassigning accepted work makes the new provider accept it themselves.
         if provider_id != row["provider_id"] and status == "Accepted":
             status = "Approved"
-        db.execute("UPDATE bookings SET provider_id=?,status=? WHERE id=?", (provider_id, status, booking_id))
+        price = row["price"]
+        if "price" in data:
+            price = None if data["price"] is None else number(data, "price", 0, 1000000)
+        db.execute("UPDATE bookings SET provider_id=?,status=?,price=? WHERE id=?",
+                   (provider_id, status, price, booking_id))
     return jsonify(booking_record(booking_id))
 
 

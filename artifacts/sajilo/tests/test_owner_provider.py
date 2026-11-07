@@ -57,6 +57,23 @@ class OwnerProviderTests(unittest.TestCase):
         anonymous = self.app.test_client()
         self.assertEqual(anonymous.get("/sajilo-api/owner/customers").status_code, 401)
 
+    def test_admin_sets_booking_price_and_customer_sees_it(self):
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('Test Customer','customer@example.test','9876543211','x','customer','approved')
+            """).lastrowid
+        booking_id = self.add_booking(None, customer_id, "Pending")
+        url = f"/sajilo-api/owner/bookings/{booking_id}"
+        self.assertEqual(self.client.patch(url, json={"price": 750}, headers=self.headers).json["price"], 750)
+        for bad in (-1, "abc", True):
+            self.assertEqual(self.client.patch(url, json={"price": bad}, headers=self.headers).status_code, 400)
+        customer = self.app.test_client()
+        with customer.session_transaction() as session:
+            session.update(uid=customer_id, version=1, csrf="c")
+        self.assertEqual(customer.get("/sajilo-api/bookings").json[0]["price"], 750)
+        self.assertEqual(customer.patch(url, json={"price": 1}, headers={"X-CSRF-Token": "c"}).status_code, 403)
+
     def post(self, **changes):
         return self.client.post("/sajilo-api/owner/providers",
                                 json={**self.data, **changes}, headers=self.headers)

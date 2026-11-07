@@ -184,7 +184,7 @@ def provider_record(provider_id, private=False):
 
 
 BOOKING_SELECT = """
-    SELECT b.*, c.name AS category_name, u.name AS customer_name, p.name AS provider_name
+    SELECT b.*, c.name AS category_name, c.base_price AS category_price, u.name AS customer_name, p.name AS provider_name
     FROM bookings b JOIN categories c ON c.id=b.category_id
     JOIN users u ON u.id=b.customer_id LEFT JOIN users p ON p.id=b.provider_id
 """
@@ -200,5 +200,9 @@ def booking_record(booking_id):
 def booking_data(row):
     data = dict(row)
     data.pop("customer_id", None)
+    data["price_set"] = data["price"] is not None
+    category_price = data.pop("category_price", None)
+    if data["price"] is None:
+        data["price"] = category_price
     data["reference"] = f"SJL-{data['id']:05d}"
     return data
