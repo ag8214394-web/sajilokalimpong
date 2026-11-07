@@ -19,6 +19,6 @@ fi
 gradle_bin="${SAJILO_GRADLE_BIN:-gradle}"
 "$gradle_bin" --no-daemon :app:bundleRelease
 mkdir -p ../../deliverables/sajilo-android
-cp app/build/outputs/bundle/release/app-release.aab ../../deliverables/sajilo-android/Sajilo-1.2.0.aab
-jarsigner -verify ../../deliverables/sajilo-android/Sajilo-1.2.0.aab
+cp app/build/outputs/bundle/release/app-release.aab ../../deliverables/sajilo-android/Sajilo-1.2.1.aab
+jarsigner -verify ../../deliverables/sajilo-android/Sajilo-1.2.1.aab
 echo "Signed AAB created in deliverables/sajilo-android."
