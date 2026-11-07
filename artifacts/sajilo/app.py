@@ -1,6 +1,6 @@
 import os
 from datetime import timedelta
-from flask import Flask, jsonify, render_template, request
+from flask import Flask, Response, jsonify, render_template, request
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash
 from server.database import initialize, close_db
@@ -61,6 +61,18 @@ def create_app():
         if not request.path.startswith("/static/"):
             response.headers["Cache-Control"] = "no-store"
         return response
+
+    @app.get("/robots.txt")
+    def robots():
+        body = f"User-agent: *\nAllow: /\nDisallow: /owner-admin\nDisallow: /sajilo-api/\n\nSitemap: {request.url_root}sitemap.xml\n"
+        return Response(body, mimetype="text/plain")
+
+    @app.get("/sitemap.xml")
+    def sitemap():
+        urls = "".join(f"<url><loc>{request.url_root.rstrip('/')}{path}</loc></url>"
+                       for path in ("/", "/services", "/provider/register", "/privacy-policy"))
+        xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
+        return Response(xml, mimetype="application/xml")
 
     @app.get("/privacy-policy")
     @app.get("/privacy")
