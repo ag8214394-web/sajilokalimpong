@@ -1,1 +1,2 @@
-- [Android release handoff](android-release-handoff.md) — Sajilo's owner wants an AAB for manual Play Console upload, not account connection.- [Sajilo database](sajilo-database.md) — PostgreSQL via wrapper; schema.sql applied to dev, Publish migrates prod.
+- [Android release handoff](android-release-handoff.md) — Sajilo's owner wants an AAB for manual Play Console upload, not account connection.
+- [Sajilo database](sajilo-database.md) — PostgreSQL via wrapper; schema.sql applied to dev, Publish migrates prod.
