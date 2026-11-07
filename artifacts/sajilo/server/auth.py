@@ -1,5 +1,8 @@
+import os
+import secrets
+import time
 from flask import Blueprint, jsonify, session, g
-from werkzeug.security import generate_password_hash
+from werkzeug.security import generate_password_hash, check_password_hash
 from .database import IntegrityError, get_db, public_user
 from .security import (APIError, body, text, email, optional_email, phone, phone_key, password, integer,
                        login, csrf_token, check_login_limit, verify_password, require_role)
@@ -113,3 +116,47 @@ def change_password():
                    (generate_password_hash(new), g.user["id"]))
     row = get_db().execute("SELECT * FROM users WHERE id=?", (g.user["id"],)).fetchone()
     return jsonify(user=login(row), message="Owner password updated.")
+
+@auth.post("/auth/reset")
+def reset_with_code():
+    """Customer/provider sets a new password using the 6-digit code the Sajilo admin gave them."""
+    data = body()
+    identifier = text(data, "identifier", 3, 254)
+    role = data.get("role")
+    if role not in ("customer", "provider"):
+        raise APIError("Choose the correct portal.")
+    code = str(data.get("code") or "").strip()
+    new = password(data, "new_password")
+    check_login_limit(identifier, "reset")
+    db = get_db()
+    with db:
+        if "@" in identifier:
+            row = db.execute("SELECT id FROM users WHERE lower(email)=lower(?) AND role=?", (identifier, role)).fetchone()
+        else:
+            row = db.execute("SELECT id FROM users WHERE phone_key=? AND role=?", (phone_key(identifier), role)).fetchone()
+        reset = row and db.execute("SELECT * FROM password_resets WHERE user_id=?", (row["id"],)).fetchone()
+        if not reset or reset["expires_at"] < int(time.time()) or not check_password_hash(reset["code_hash"], code):
+            raise APIError("The reset code is wrong or expired. Ask Sajilo admin for a new one.", 403)
+        db.execute("UPDATE users SET password_hash=?,auth_version=auth_version+1 WHERE id=?",
+                   (generate_password_hash(new), row["id"]))
+        db.execute("DELETE FROM password_resets WHERE user_id=?", (row["id"],))
+    return jsonify(message="Password changed. You can log in now.")
+
+
+@auth.post("/owner/recover")
+def owner_recover():
+    """Admin forgot password: needs the private ADMIN_RECOVERY_KEY secret held by the site owner."""
+    data = body()
+    configured = os.environ.get("ADMIN_RECOVERY_KEY", "")
+    if len(configured) < 12:
+        raise APIError("Admin recovery is not set up on this server.", 503)
+    check_login_limit("admin", "recover")
+    new = password(data, "new_password", minimum=12)
+    if not secrets.compare_digest(str(data.get("key") or ""), configured):
+        raise APIError("Recovery key is incorrect.", 403)
+    if new == "ChangeMe123" or new.lower() in {"changeme123456", "password123456"}:
+        raise APIError("Choose a new, unique owner password.")
+    with get_db() as db:
+        db.execute("UPDATE users SET password_hash=?,must_change_password=0,auth_version=auth_version+1 WHERE role='admin'",
+                   (generate_password_hash(new),))
+    return jsonify(message="Owner password updated. Sign in with the new password.")

@@ -1,6 +1,7 @@
 from flask import Blueprint, jsonify, request
 from werkzeug.security import generate_password_hash
 import secrets
+import time
 from .database import IntegrityError, get_db, categories, provider_record, booking_record
 from .security import APIError, body, text, number, integer, email, phone, phone_key, password, require_role
 from .marketplace import approved_provider
@@ -173,6 +174,20 @@ def issue_completion_code(booking_id):
         db.execute("UPDATE bookings SET completion_code=? WHERE id=?",
                    (f"{secrets.randbelow(1000000):06d}", booking_id))
     return jsonify(booking_record(booking_id, keep_code=True))
+
+
+@owner.post("/users/<int:user_id>/reset-code")
+@require_role("admin")
+def issue_reset_code(user_id):
+    code = f"{secrets.randbelow(1000000):06d}"
+    db = get_db()
+    with db:
+        if not db.execute("SELECT 1 FROM users WHERE id=? AND role IN ('customer','provider')", (user_id,)).fetchone():
+            raise APIError("User not found.", 404)
+        db.execute("""INSERT INTO password_resets(user_id,code_hash,expires_at) VALUES (?,?,?)
+                      ON CONFLICT (user_id) DO UPDATE SET code_hash=EXCLUDED.code_hash,expires_at=EXCLUDED.expires_at""",
+                   (user_id, generate_password_hash(code), int(time.time()) + 3600))
+    return jsonify(code=code, expires_in_minutes=60)
 
 
 def category_input(data):

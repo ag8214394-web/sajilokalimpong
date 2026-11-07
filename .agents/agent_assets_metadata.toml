@@ -64,3 +64,45 @@ mtime_ms = 1791132615087
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/e01b12b6-cfd6-4c8a-8a31-222c6a6c8806/b2379c2a-f3e7-4fad-84c0-67f57e3a1770"
 storage_version_token = "1794017895657848"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "LI10pOhFkmz8PKt57nAOd"
+uri = "file://deliverables/sajilo-social/sajilo-post.jpg"
+type = "image"
+title = "Sajilo Instagram post"
+description = "4:5 post, 1080x1350"
+logical_id = "090f079c-cb6d-4ad8-b035-03a9035dca55"
+content_hash = "sha256:c3f43ff7c3d535eacc2566c816ea7f79f573d875e4a25b8b7e371aa08588c43d"
+size = 150031
+mtime_ms = 1794075618652
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/090f079c-cb6d-4ad8-b035-03a9035dca55/fc296d11-a772-4b3d-82b0-5162f64a37aa"
+storage_version_token = "1794075638573544"
+content_type = "image/jpeg"
+
+[[outputs]]
+id = "IoVU2ttWfrItoTrRImkXY"
+uri = "file://deliverables/sajilo-social/sajilo-reel.mp4"
+type = "video"
+title = "Sajilo reel"
+description = "9:16 reel, 8 seconds, 720p"
+logical_id = "c1614b34-bffb-4c75-a5f0-0b816d32f5bd"
+content_hash = "sha256:066e7bd160f277684c36f71db5f55ec02d98cd7675740c190c794b76025bc9e4"
+size = 2003841
+mtime_ms = 1794075623468
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/c1614b34-bffb-4c75-a5f0-0b816d32f5bd/d803cf6a-f60d-4d35-bf3d-4b5cbd61d317"
+storage_version_token = "1794075639895785"
+content_type = "video/mp4"
+
+[[outputs]]
+id = "il_pgTdGIDndMjH0Yryy7"
+uri = "file://deliverables/sajilo-social/caption.txt"
+type = "text"
+title = "Caption and hashtags"
+description = "Post/reel caption"
+logical_id = "5c5ce38a-f1e7-4b9c-84c9-c2414b8c6669"
+content_hash = "sha256:4734996a0f3d242dccaa9448eab66baa89a0834ec50f8977f1535e3f9bde4749"
+size = 254
+mtime_ms = 1794075623552
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/5c5ce38a-f1e7-4b9c-84c9-c2414b8c6669/10a62f11-49cf-44e1-8599-a7d6b8a88c0f"
+storage_version_token = "1794075641231488"
+content_type = "text/plain"
