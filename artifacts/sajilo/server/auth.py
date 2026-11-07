@@ -1,4 +1,5 @@
 import os
+from . import whatsapp
 import secrets
 import time
 from flask import Blueprint, jsonify, session, g
@@ -116,6 +117,32 @@ def change_password():
                    (generate_password_hash(new), g.user["id"]))
     row = get_db().execute("SELECT * FROM users WHERE id=?", (g.user["id"],)).fetchone()
     return jsonify(user=login(row), message="Owner password updated.")
+
+@auth.post("/auth/reset/request")
+def request_reset_code():
+    """Send a 6-digit reset code to the account's WhatsApp number (same response whether or not it exists)."""
+    data = body()
+    identifier = text(data, "identifier", 3, 254)
+    role = data.get("role")
+    if role not in ("customer", "provider"):
+        raise APIError("Choose the correct portal.")
+    if not whatsapp.configured():
+        raise APIError("Automatic codes are not available right now. Ask Sajilo admin on WhatsApp.", 503)
+    check_login_limit(identifier, "resetreq")
+    db = get_db()
+    if "@" in identifier:
+        row = db.execute("SELECT id,phone_key FROM users WHERE lower(email)=lower(?) AND role=?", (identifier, role)).fetchone()
+    else:
+        row = db.execute("SELECT id,phone_key FROM users WHERE phone_key=? AND role=?", (phone_key(identifier), role)).fetchone()
+    if row and row["phone_key"]:
+        code = f"{secrets.randbelow(1000000):06d}"
+        with db:
+            db.execute("""INSERT INTO password_resets(user_id,code_hash,expires_at) VALUES (?,?,?)
+                          ON CONFLICT (user_id) DO UPDATE SET code_hash=EXCLUDED.code_hash,expires_at=EXCLUDED.expires_at""",
+                       (row["id"], generate_password_hash(code), int(time.time()) + 600))
+        whatsapp.send_otp(row["phone_key"], code)
+    return jsonify(message="If this account exists, a 6-digit code was sent on WhatsApp. It is valid for 10 minutes.")
+
 
 @auth.post("/auth/reset")
 def reset_with_code():
