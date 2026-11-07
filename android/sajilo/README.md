@@ -4,7 +4,7 @@ This is a native Android WebView container for the existing, real Sajilo web app
 
 ## Release identity
 - App: Sajilo
-- Package: `app.sajilo.marketplace`
+- Package: `com.sajilokalimpong`
 - Version: 1.1.0 (versionCode 2)
 - Minimum Android: 7.0 / API 24
 - Target Android: 16 / API 36

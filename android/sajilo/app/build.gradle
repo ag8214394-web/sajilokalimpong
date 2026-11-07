@@ -4,14 +4,14 @@ def signingPassword = System.getenv('SAJILO_ANDROID_KEYSTORE_PASSWORD')
 def uploadKey = new File(rootProject.projectDir, '../../.local/signing/sajilo-upload.jks')
 
 android {
-    namespace 'app.sajilo.marketplace'
+    namespace 'com.sajilokalimpong'
     compileSdk 36
     defaultConfig {
-        applicationId 'app.sajilo.marketplace'
+        applicationId 'com.sajilokalimpong'
         minSdk 24
         targetSdk 36
-        versionCode 3
-        versionName '1.2.0'
+        versionCode 4
+        versionName '1.2.1'
         buildConfigField 'String', 'SAJILO_URL', '"https://sajilokalimpong.com/"'
     }
     buildFeatures { buildConfig true }

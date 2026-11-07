@@ -1,4 +1,4 @@
-package app.sajilo.marketplace;
+package com.sajilokalimpong;
 
 import android.Manifest;
 import android.app.Activity;
