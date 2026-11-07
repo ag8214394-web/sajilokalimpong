@@ -191,7 +191,9 @@ def categories():
 def provider_record(provider_id, private=False):
     row = get_db().execute("""
         SELECT u.id,u.name,u.email,u.mobile,u.status,p.city,p.category_id,p.experience,p.bio,
-               c.name AS category_name
+               c.name AS category_name,
+               (SELECT ROUND(AVG(rating)::numeric,1)::float FROM bookings WHERE provider_id=u.id AND rating IS NOT NULL) AS avg_rating,
+               (SELECT COUNT(rating) FROM bookings WHERE provider_id=u.id) AS rating_count
         FROM users u JOIN provider_profiles p ON p.user_id=u.id
         JOIN categories c ON c.id=p.category_id WHERE u.id=?
     """, (provider_id,)).fetchone()
