@@ -111,6 +111,41 @@ class OwnerProviderTests(unittest.TestCase):
         self.assertEqual(self.client.delete(url, headers=self.headers).json["image_version"], None)
         self.assertEqual(guest.get("/sajilo-api/categories/1/image").status_code, 404)
 
+    def test_completion_needs_admin_issued_code_then_customer_can_review(self):
+        provider = self.post().json
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('Test Customer','customer@example.test','9876543211','x','customer','approved')
+            """).lastrowid
+        booking_id = self.add_booking(provider["id"], customer_id, "Accepted")
+        worker = self.app.test_client()
+        with worker.session_transaction() as session:
+            session.update(uid=provider["id"], version=1, csrf="w")
+        customer = self.app.test_client()
+        with customer.session_transaction() as session:
+            session.update(uid=customer_id, version=1, csrf="c")
+        wh, ch = {"X-CSRF-Token": "w"}, {"X-CSRF-Token": "c"}
+        url = f"/sajilo-api/bookings/{booking_id}"
+        done = lambda code=None: worker.patch(url, json={"status": "Completed", "code": code}, headers=wh)
+        self.assertEqual(done("123456").status_code, 409)  # no code issued yet
+        issued = self.client.post(f"/sajilo-api/owner/bookings/{booking_id}/completion-code", headers=self.headers)
+        code = issued.json["completion_code"]
+        self.assertRegex(code, r"^\d{6}$")
+        self.assertEqual(customer.get("/sajilo-api/bookings").json[0]["completion_code"], code)
+        provider_view = worker.get("/sajilo-api/bookings").json[0]
+        self.assertNotIn("completion_code", provider_view)
+        self.assertTrue(provider_view["code_issued"])
+        self.assertEqual(done("000000" if code != "000000" else "111111").status_code, 403)
+        self.assertEqual(done().status_code, 403)
+        self.assertEqual(customer.post(f"{url}/feedback", json={"rating": 5}, headers=ch).status_code, 409)
+        self.assertEqual(done(code).json["status"], "Completed")
+        self.assertEqual(customer.post(f"{url}/feedback", json={"rating": 6}, headers=ch).status_code, 400)
+        ok = customer.post(f"{url}/feedback", json={"rating": 4, "feedback": "Good work"}, headers=ch)
+        self.assertEqual((ok.status_code, ok.json["rating"], ok.json["feedback"]), (200, 4, "Good work"))
+        self.assertEqual(customer.post(f"{url}/feedback", json={"rating": 5}, headers=ch).status_code, 409)
+        self.assertEqual(worker.post(f"{url}/feedback", json={"rating": 5}, headers=wh).status_code, 403)
+
     def post(self, **changes):
         return self.client.post("/sajilo-api/owner/providers",
                                 json={**self.data, **changes}, headers=self.headers)

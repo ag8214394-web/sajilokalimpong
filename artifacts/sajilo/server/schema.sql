@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS bookings (
     longitude DOUBLE PRECISION NOT NULL CHECK(longitude BETWEEN -180 AND 180),
     notes TEXT NOT NULL DEFAULT '',
     price DOUBLE PRECISION CHECK(price >= 0),
+    completion_code TEXT,
+    rating INTEGER CHECK(rating BETWEEN 1 AND 5),
+    feedback TEXT,
+    feedback_at TEXT,
     status TEXT NOT NULL DEFAULT 'Pending'
         CHECK(status IN ('Pending','Approved','Accepted','Completed','Cancelled')),
     created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'utc','YYYY-MM-DD"T"HH24:MI:SS"Z"')

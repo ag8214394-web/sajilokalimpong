@@ -236,18 +236,27 @@ function bkMeta(b, admin) {
   return `<div class="meta"><span><i data-lucide="calendar"></i> ${esc(fmt(b.scheduled_at))}</span><span><i data-lucide="map-pin"></i> ${esc(b.address)}, ${esc(b.city)}</span>${admin ? `<span><i data-lucide="user"></i> ${esc(b.customer_name)}</span><span><i data-lucide="phone"></i> <a href="tel:${esc(b.phone)}">${esc(b.phone)}</a></span>` : ""}</div>${b.notes ? `<div class="muted">Notes: ${esc(b.notes)}</div>` : ""}`;
 }
 const bkHead = (b) => `<div class="bk-top"><div><span class="ref">${esc(b.reference)}</span> &middot; <strong>${esc(b.category_name)}</strong></div><span class="badge s-${esc(b.status)}">${esc(b.status)}</span></div><p class="price" style="margin:4px 0">${b.price != null ? inr(b.price) : ""}</p>`;
+const stars = (n) => "★".repeat(n) + "☆".repeat(5 - n);
+const reviewView = (b) => b.rating ? `<div class="muted">Feedback: <strong aria-label="${b.rating} out of 5">${stars(b.rating)}</strong>${b.feedback ? " &ldquo;" + esc(b.feedback) + "&rdquo;" : ""}</div>` : "";
 function poll(fn) { refresher = fn; }
 setInterval(() => refresher && !document.hidden && refresher(), 3e4);
 window.addEventListener("focus", () => refresher && refresher());
 
+const custExtra = (b) => {
+  if (b.completion_code && ["Approved", "Accepted"].includes(b.status)) return `<div class="note" style="margin-top:10px">Completion code: <strong style="font-size:1.4rem;letter-spacing:.2em">${esc(b.completion_code)}</strong><br><small>Give this code to your provider only after the work is finished. The job is marked complete when they enter it.</small></div>`;
+  if (b.status !== "Completed") return "";
+  if (b.rating) return reviewView(b);
+  return `<form class="fb-form" data-fb="${b.id}" style="margin-top:10px"><div class="field"><label for="r${b.id}">How was the work?</label><select id="r${b.id}" name="rating" required><option value="">Choose a rating</option>${[5, 4, 3, 2, 1].map((n) => `<option value="${n}">${stars(n)} (${n})</option>`).join("")}</select></div><div class="field"><label for="f${b.id}">Comments (optional)</label><textarea id="f${b.id}" name="feedback" rows="2" maxlength="1000"></textarea></div><button class="btn sm">Send feedback</button></form>`;
+};
 async function dashboard() {
   if (!S.user || S.user.role !== "customer") return go("/login");
   let sig = "";
   const draw = async (first) => {
     let list; try { list = await api("/bookings"); } catch (e) { if (first) throw e; return; }
-    const s = JSON.stringify(list); if (s === sig) return; sig = s;
+    const s = JSON.stringify(list); if (s === sig) return; if (!first && document.querySelector(".fb-form:focus-within")) return; sig = s;
     show(`<div class="wrap page-head"><div class="bk-top"><div><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Hello, ${esc(S.user.name.split(" ")[0])}</h1><p class="muted">Your bookings, kept fresh automatically.</p></div><a class="btn" href="/book" data-link><i data-lucide="plus"></i> New booking</a></div>
-    <div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b)}<div class="muted">${b.provider_name ? "Provider: <strong>" + esc(b.provider_name) + "</strong>" : "Awaiting provider match"}</div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="calendar-plus"></i></div><h2>No bookings yet</h2><p>Book your first job and track it here from request to completion.</p><a class="btn" href="/book" data-link>Book a job</a></div>`}</div></div>`);
+    <div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b)}<div class="muted">${b.provider_name ? "Provider: <strong>" + esc(b.provider_name) + "</strong>" : "Awaiting provider match"}</div>${custExtra(b)}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="calendar-plus"></i></div><h2>No bookings yet</h2><p>Book your first job and track it here from request to completion.</p><a class="btn" href="/book" data-link>Book a job</a></div>`}</div></div>`);
+    app.querySelectorAll("[data-fb]").forEach((f) => f.onsubmit = async (e) => { e.preventDefault(); if (busy) return; const d = Object.fromEntries(new FormData(f)); busy = true; try { await api("/bookings/" + f.dataset.fb + "/feedback", { method: "POST", body: { rating: Number(d.rating), feedback: d.feedback.trim() } }); toast("Thank you for your feedback."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
   };
   await draw(true); poll(() => draw(false));
 }
@@ -257,16 +266,18 @@ async function providerDash() {
   let sig = "";
   const draw = async (first) => {
     let list; try { list = await api("/bookings"); } catch (e) { if (first) throw e; return; }
-    const s = JSON.stringify(list); if (s === sig) return; sig = s;
+    const s = JSON.stringify(list); if (s === sig) return; if (!first && document.querySelector(".code-in:focus")) return; sig = s;
     show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Provider desk</h1><p class="muted">Jobs approved by Sajilo and assigned to you, ${esc(S.user.name)}.</p><div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b, true)}<div id="m${b.id}" class="map sm" aria-label="Customer location for ${esc(b.reference)}"></div>
   <div class="actions"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${b.latitude},${b.longitude}&travelmode=driving"><i data-lucide="navigation"></i> Get directions</a><a class="btn alt sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}"><i data-lucide="map"></i> Full map</a>
-  ${b.status === "Approved" ? `<button class="btn gold sm" data-st="Accepted" data-id="${b.id}">Accept job</button>` : ""}${["Approved", "Accepted"].includes(b.status) ? `<button class="btn danger sm" data-st="Cancelled" data-id="${b.id}">Cancel job</button>` : ""}${b.status === "Accepted" ? `<button class="btn gold sm" data-st="Completed" data-id="${b.id}">Mark completed</button>` : ""}</div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="briefcase"></i></div><h2>No assigned jobs</h2><p>Jobs assigned by the Sajilo admin appear here. Accept or cancel a booking, then mark accepted jobs complete.</p></div>`}</div></div>`);
+  ${b.status === "Approved" ? `<button class="btn gold sm" data-st="Accepted" data-id="${b.id}">Accept job</button>` : ""}${["Approved", "Accepted"].includes(b.status) ? `<button class="btn danger sm" data-st="Cancelled" data-id="${b.id}">Cancel job</button>` : ""}${b.status === "Accepted" ? (b.code_issued ? `<label class="sr" for="c${b.id}" style="position:absolute;left:-999px">Customer completion code</label><input class="code-in" id="c${b.id}" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="Customer code" autocomplete="off" style="width:140px"><button class="btn gold sm" data-st="Completed" data-id="${b.id}">Mark completed</button>` : `<small class="muted">Completion code not issued yet. Ask Sajilo admin.</small>`) : ""}</div>${reviewView(b)}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="briefcase"></i></div><h2>No assigned jobs</h2><p>Jobs assigned by the Sajilo admin appear here. Accept or cancel a booking, then mark accepted jobs complete.</p></div>`}</div></div>`);
     list.forEach((b) => { const el = $("#m" + b.id); if (!el) return; const m = L.map(el, { scrollWheelZoom: false }).setView([b.latitude, b.longitude], 15); L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(m); L.marker([b.latitude, b.longitude]).addTo(m); maps.push(m); });
     app.querySelectorAll("[data-st]").forEach((bt) => bt.onclick = async () => {
       if (busy) return;
       if (bt.dataset.st === "Cancelled" && !confirm("Cancel this booking? The customer and Sajilo admin will see it as cancelled.")) return;
+      const body = { status: bt.dataset.st };
+      if (body.status === "Completed") { body.code = ($("#c" + bt.dataset.id).value || "").trim(); if (!/^\d{6}$/.test(body.code)) return toast("Enter the 6-digit code from the customer."); }
       busy = true; bt.disabled = true;
-      try { await api("/bookings/" + bt.dataset.id, { method: "PATCH", body: { status: bt.dataset.st } }); toast(bt.dataset.st === "Cancelled" ? "Booking cancelled." : "Job " + bt.dataset.st.toLowerCase() + "."); sig = ""; }
+      try { await api("/bookings/" + bt.dataset.id, { method: "PATCH", body }); toast(bt.dataset.st === "Cancelled" ? "Booking cancelled." : "Job " + bt.dataset.st.toLowerCase() + "."); sig = ""; }
       catch (e) { toast(e.message); }
       finally { busy = false; draw(false); }
     });
@@ -292,7 +303,7 @@ async function owner() {
     };
     return;
   }
-  let tab = owner.tab || "bookings", sum, bks, pvs, cus, dirty = false, bindRows = () => {}; await ensureRef();
+  let tab = owner.tab || "bookings", sum, bks, pvs, cus, dirty = false, bindRows = () => {}, bindCodes = () => {}; await ensureRef();
   app.oninput = (e) => { if (e.target.closest("[data-cf]") || /^b[sp]\d+$/.test(e.target.id)) dirty = true; };
   app.onchange = app.oninput;
   const fetchAll = async () => { [sum, bks, pvs, cus, S.categories] = await Promise.all([api("/owner/summary"), api("/bookings"), api("/owner/providers"), api("/owner/customers"), api("/categories")]); };
@@ -302,7 +313,7 @@ async function owner() {
     return `<tr><td><span class="ref">${esc(b.reference)}</span></td><td><strong>${esc(b.customer_name)}</strong><br><a href="tel:${esc(b.phone)}">${esc(b.phone)}</a></td><td>${esc(b.category_name)}</td><td><label class="sr" for="bpr${b.id}" style="position:absolute;left:-999px">Price for ${esc(b.reference)}</label><input id="bpr${b.id}" type="number" min="0" max="1000000" step="1" style="width:90px" value="${b.price != null ? Number(b.price) : ""}" ${locked ? "disabled" : ""}></td><td>${esc(b.address)}<br>${esc(b.city)}</td><td>${esc(fmt(b.scheduled_at))}</td><td>${esc(b.notes || "-")}</td><td><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}">${Number(b.latitude).toFixed(4)}, ${Number(b.longitude).toFixed(4)}</a></td>
     <td><span class="badge s-${esc(b.status)}">${esc(b.status)}</span><br><label class="sr" for="bs${b.id}" style="position:absolute;left:-999px">Status for ${esc(b.reference)}</label><select id="bs${b.id}" ${locked ? "disabled" : ""}>${ST.map((s) => `<option ${s === b.status ? "selected" : ""}>${s}</option>`).join("")}${b.status === "Accepted" ? `<option selected>Accepted</option>` : ""}</select></td>
     <td><label class="sr" for="bp${b.id}" style="position:absolute;left:-999px">Provider for ${esc(b.reference)}</label><select id="bp${b.id}" ${locked ? "disabled" : ""}><option value="">Unassigned</option>${elig.map((p) => `<option value="${p.id}" ${p.id === b.provider_id ? "selected" : ""}>${esc(p.name)} (${esc(p.city)})</option>`).join("")}</select>${!elig.length && !locked ? `<br><small class="muted">No approved provider in this category</small>` : ""}</td>
-    <td>${locked ? `<span class="muted">Locked</span>` : `<button class="btn sm" data-save="${b.id}">Save</button>`}</td></tr>`;
+    <td>${locked ? `<span class="muted">Locked</span>` : `<button class="btn sm" data-save="${b.id}">Save</button>`}${["Approved", "Accepted"].includes(b.status) ? `<br><button class="btn alt sm" style="margin-top:6px" data-code="${b.id}">${b.completion_code ? "New code" : "Issue code"}</button>` : ""}${b.completion_code ? `<br><small>Code: <strong>${esc(b.completion_code)}</strong></small>` : ""}${b.rating ? `<br><small title="${esc(b.feedback || "")}">${stars(b.rating)}${b.feedback ? " " + esc(b.feedback) : ""}</small>` : ""}</td></tr>`;
   };
   const bookingsView = () => {
     if (!bks.length) return `<div class="empty"><div class="ico"><i data-lucide="inbox"></i></div><h3>No bookings yet</h3><p>Customer requests will appear here.</p></div>`;
@@ -313,7 +324,7 @@ async function owner() {
     const q = (owner.q || "").toLowerCase(), s = owner.s || "";
     const rows = bks.filter((b) => (!s || b.status === s) && (!q || [b.reference, b.customer_name, b.phone, b.city, b.address, b.category_name].join(" ").toLowerCase().includes(q)));
     $("#tb").innerHTML = rows.map(bkRow).join(""); $("#tbe").innerHTML = rows.length ? "" : `<p class="muted" style="padding:12px">No bookings match these filters.</p>`;
-    bindRows();
+    bindRows(); bindCodes();
   };
   const provView = () => pvs.length ? pvs.map((p) => `<article class="card bk"><div class="bk-top"><strong>${esc(p.name)}</strong><span class="badge s-${esc(p.status)}">${esc(p.status)}</span></div><div class="meta"><span>${esc(p.category_name)}</span><span>${esc(p.city)}</span><span>${Number(p.experience)} yrs</span><span>${esc(p.email)}</span><span>${esc(p.mobile)}</span></div><p style="margin:0">${esc(p.bio)}</p><div class="actions">${p.status !== "approved" ? `<button class="btn sm" data-pv="approved" data-id="${p.id}">Approve</button>` : ""}${p.status !== "rejected" ? `<button class="btn alt sm" data-pv="rejected" data-id="${p.id}">Reject</button>` : ""}</div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No provider applications</h3><p>Applications from the provider registration page will land here.</p></div>`;
   const catForm = (c = {}) => `<form class="card" data-cf="${c.id || ""}"><h3>${c.id ? "Edit " + esc(c.name) : "Add category"}</h3><div class="field"><label>Name<input name="name" value="${esc(c.name || "")}" required></label></div><div class="field"><label>Description<textarea name="description" rows="2" required>${esc(c.description || "")}</textarea></label></div><div class="row2"><div class="field"><label>Icon<select name="icon">${icons.map((i) => `<option ${i === c.icon ? "selected" : ""}>${i}</option>`).join("")}</select></label></div><div class="field"><label>Base price (INR ₹)<input name="base_price" type="number" min="0" step="0.01" value="${c.base_price ?? ""}" required></label></div></div><div class="actions"><button class="btn sm">${c.id ? "Save changes" : "Add category"}</button>${c.id ? `<button type="button" class="btn alt sm" data-cancel>Cancel</button>` : ""}</div></form>`;
@@ -376,6 +387,7 @@ async function owner() {
      app.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { if (dirty && !confirm("Discard unsaved changes?")) return; dirty = false; tab = b.dataset.tab; draw(); });
     const act = async (fn, msg) => { if (busy) return; busy = true; try { await fn(); await fetchAll(); dirty = false; toast(msg); draw(); } catch (e) { toast(e.message); } finally { busy = false; } };
     bindRows = () => app.querySelectorAll("[data-save]").forEach((b) => b.onclick = () => { const id = b.dataset.save, bk = bks.find((x) => String(x.id) === id), st = $("#bs" + id).value, pr = $("#bp" + id).value; const body = {}; const prv = $("#bpr" + id).value; if (prv !== "" && Number(prv) !== Number(bk.price)) { if (!(Number(prv) >= 0)) return toast("Enter a valid price."); body.price = Number(prv); } if (st !== bk.status && st !== "Accepted") body.status = st; if ((pr ? Number(pr) : null) !== bk.provider_id) body.provider_id = pr ? Number(pr) : null; if (!Object.keys(body).length) return toast("Nothing changed."); act(() => api("/owner/bookings/" + id, { method: "PATCH", body }), "Booking updated."); });
+    bindCodes = () => app.querySelectorAll("[data-code]").forEach((b) => b.onclick = () => act(() => api("/owner/bookings/" + b.dataset.code + "/completion-code", { method: "POST" }), "Completion code issued. Tell it to the customer."));
     if (tab === "bookings" && bks.length) { fillRows(); $("#oq").oninput = (e) => { owner.q = e.target.value; fillRows(); }; $("#os").onchange = (e) => { owner.s = e.target.value; fillRows(); }; }
     app.querySelectorAll("[data-pv]").forEach((b) => b.onclick = () => act(() => api("/owner/providers/" + b.dataset.id, { method: "PATCH", body: { status: b.dataset.pv } }), "Provider " + b.dataset.pv + "."));
     const shrink = (file) => new Promise((resolve, reject) => {
