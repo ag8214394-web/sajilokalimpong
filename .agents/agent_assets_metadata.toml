@@ -50,3 +50,17 @@ mtime_ms = 1794017705869
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/7fb5a659-c34e-405e-86a4-4655bf06f754/8fee5a80-ef26-4625-a45b-b7b63618d437"
 storage_version_token = "1794017713047166"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "ACcaG-7ZsHWnTPlNfegF5"
+uri = "file://.local/signing/sajilo-upload.jks"
+type = "unspecified"
+title = "Sajilo upload key backup (keep private)"
+description = "Android upload keystore. Needed to sign every future Play Store update. Do not share."
+logical_id = "e01b12b6-cfd6-4c8a-8a31-222c6a6c8806"
+content_hash = "sha256:99b290bfb6606572ea16e6e000b67987423a0e85447a1efeb36873ca4c53e192"
+size = 3494
+mtime_ms = 1791132615087
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/e01b12b6-cfd6-4c8a-8a31-222c6a6c8806/b2379c2a-f3e7-4fad-84c0-67f57e3a1770"
+storage_version_token = "1794017895657848"
+content_type = "application/octet-stream"
