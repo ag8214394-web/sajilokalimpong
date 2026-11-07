@@ -211,15 +211,20 @@ BOOKING_SELECT = """
 """
 
 
-def booking_record(booking_id):
+def booking_record(booking_id, keep_code=False):
     row = get_db().execute(BOOKING_SELECT + " WHERE b.id=?", (booking_id,)).fetchone()
     if row is None:
         return None
-    return booking_data(row)
+    return booking_data(row, keep_code)
 
 
-def booking_data(row):
+def booking_data(row, keep_code=False):
+    """The completion code is only included for the customer and the admin (keep_code)."""
     data = dict(row)
+    code = data.pop("completion_code", None)
+    data["code_issued"] = code is not None
+    if keep_code:
+        data["completion_code"] = code
     data.pop("customer_id", None)
     data["price_set"] = data["price"] is not None
     category_price = data.pop("category_price", None)

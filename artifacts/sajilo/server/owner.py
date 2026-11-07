@@ -1,5 +1,6 @@
 from flask import Blueprint, jsonify, request
 from werkzeug.security import generate_password_hash
+import secrets
 from .database import IntegrityError, get_db, categories, provider_record, booking_record
 from .security import APIError, body, text, number, integer, email, phone, phone_key, password, require_role
 from .marketplace import approved_provider
@@ -155,7 +156,23 @@ def update_booking(booking_id):
             price = None if data["price"] is None else number(data, "price", 0, 1000000)
         db.execute("UPDATE bookings SET provider_id=?,status=?,price=? WHERE id=?",
                    (provider_id, status, price, booking_id))
-    return jsonify(booking_record(booking_id))
+    return jsonify(booking_record(booking_id, keep_code=True))
+
+
+@owner.post("/bookings/<int:booking_id>/completion-code")
+@require_role("admin")
+def issue_completion_code(booking_id):
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT status FROM bookings WHERE id=?", (booking_id,)).fetchone()
+        if not row:
+            raise APIError("Booking not found.", 404)
+        if row["status"] not in ("Approved", "Accepted"):
+            raise APIError("A completion code can be issued only for approved or accepted bookings.", 409)
+        db.execute("UPDATE bookings SET completion_code=? WHERE id=?",
+                   (f"{secrets.randbelow(1000000):06d}", booking_id))
+    return jsonify(booking_record(booking_id, keep_code=True))
 
 
 def category_input(data):

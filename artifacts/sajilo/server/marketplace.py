@@ -1,7 +1,8 @@
+import secrets
 from datetime import datetime, timezone, timedelta
 from flask import Blueprint, Response, jsonify, request, g
 from .database import get_db, categories, provider_record, BOOKING_SELECT, booking_data, booking_record
-from .security import APIError, body, text, phone, integer, number, require_role
+from .security import APIError, body, text, phone, integer, number, require_role, check_login_limit
 
 marketplace = Blueprint("marketplace", __name__, url_prefix="/sajilo-api")
 
@@ -77,7 +78,8 @@ def list_bookings():
     else:
         where, args = "", ()
     rows = get_db().execute(BOOKING_SELECT + where + " ORDER BY b.id DESC", args).fetchall()
-    return jsonify([booking_data(row) for row in rows])
+    keep = role in ("customer", "admin")
+    return jsonify([booking_data(row, keep) for row in rows])
 
 
 @marketplace.post("/bookings")
@@ -140,8 +142,36 @@ def provider_update(booking_id):
             "Completed": ("Accepted",),
             "Cancelled": ("Approved", "Accepted"),
         }[status]
+        if status == "Completed":
+            code = str(body().get("code") or "").strip()
+            if row["completion_code"] is None:
+                raise APIError("Ask the Sajilo admin to issue the completion code to the customer first.", 409)
+            check_login_limit(f"otp:{booking_id}", "otp")
+            if not secrets.compare_digest(code, row["completion_code"]):
+                raise APIError("The completion code is incorrect. Ask the customer for the code.", 403)
         if row["status"] not in allowed_previous:
             expected = " or ".join(value.lower() for value in allowed_previous)
             raise APIError(f"Only {expected} bookings can be marked {status.lower()}.", 409)
-        db.execute("UPDATE bookings SET status=? WHERE id=?", (status, booking_id))
+        db.execute("UPDATE bookings SET status=?,completion_code=CASE WHEN ?='Completed' THEN NULL ELSE completion_code END WHERE id=?",
+                   (status, status, booking_id))
     return jsonify(booking_record(booking_id))
+
+@marketplace.post("/bookings/<int:booking_id>/feedback")
+@require_role("customer")
+def leave_feedback(booking_id):
+    data = body()
+    rating = integer(data, "rating", 1, 5)
+    comment = text(data, "feedback", 0, 1000, "")
+    db = get_db()
+    with db:
+        row = db.execute("SELECT status,rating FROM bookings WHERE id=? AND customer_id=?",
+                         (booking_id, g.user["id"])).fetchone()
+        if not row:
+            raise APIError("Booking not found.", 404)
+        if row["status"] != "Completed":
+            raise APIError("You can leave feedback once the work is completed.", 409)
+        if row["rating"] is not None:
+            raise APIError("You have already left feedback for this booking.", 409)
+        db.execute("UPDATE bookings SET rating=?,feedback=?,feedback_at=to_char(now() AT TIME ZONE 'utc','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') WHERE id=?",
+                   (rating, comment, booking_id))
+    return jsonify(booking_record(booking_id, keep_code=True))
