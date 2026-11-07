@@ -1,7 +1,7 @@
 from flask import Blueprint, jsonify, session, g
 from werkzeug.security import generate_password_hash
 from .database import IntegrityError, get_db, public_user
-from .security import (APIError, body, text, email, phone, password, integer,
+from .security import (APIError, body, text, email, optional_email, phone, phone_key, password, integer,
                        login, csrf_token, check_login_limit, verify_password, require_role)
 
 auth = Blueprint("auth", __name__, url_prefix="/sajilo-api")
@@ -19,10 +19,11 @@ def register():
     if role not in ("customer", "provider"):
         raise APIError("Choose a customer or service provider account.")
     name = text(data, "name", 2, 100)
-    address = email(data)
     mobile = phone(data, "mobile")
+    key = phone_key(mobile)
+    address = email(data) if role == "provider" else optional_email(data)
     secret = password(data)
-    check_login_limit(address, "register")
+    check_login_limit(key, "register")
     profile = None
     db = get_db()
     if role == "provider":
@@ -35,15 +36,15 @@ def register():
     try:
         with db:
             cursor = db.execute("""
-                INSERT INTO users(name,email,mobile,password_hash,role,status)
-                VALUES (?,?,?,?,?,?)
-            """, (name, address, mobile, hashed, role, "pending" if profile else "approved"))
+                INSERT INTO users(name,email,mobile,phone_key,password_hash,role,status)
+                VALUES (?,?,?,?,?,?,?)
+            """, (name, address, mobile, key, hashed, role, "pending" if profile else "approved"))
             uid = cursor.lastrowid
             if profile:
                 db.execute("INSERT INTO provider_profiles(user_id,category_id,city,experience,bio) VALUES (?,?,?,?,?)",
                            (uid, *profile))
     except IntegrityError:
-        raise APIError("An account with this email already exists.", 409)
+        raise APIError("An account with this mobile number or email already exists.", 409)
     row = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
     if role == "customer":
         result = login(row)
@@ -57,15 +58,20 @@ def register():
 @auth.post("/auth/login")
 def sign_in():
     data = body()
-    address = email(data)
+    identifier = text(data, "identifier" if "identifier" in data else "email", 3, 254)
     secret = password(data, minimum=1)
     role = data.get("role")
     if role not in ("customer", "provider"):
         raise APIError("Choose the correct sign-in portal.")
-    check_login_limit(address)
-    row = get_db().execute("SELECT * FROM users WHERE lower(email)=lower(?) AND role=?", (address, role)).fetchone()
+    check_login_limit(identifier)
+    if "@" in identifier:
+        row = get_db().execute("SELECT * FROM users WHERE lower(email)=lower(?) AND role=?",
+                               (identifier, role)).fetchone()
+    else:
+        row = get_db().execute("SELECT * FROM users WHERE phone_key=? AND role=?",
+                               (phone_key(identifier), role)).fetchone()
     if not verify_password(row, secret):
-        raise APIError("Email or password is incorrect.", 401)
+        raise APIError("Mobile number, email or password is incorrect.", 401)
     if row["status"] == "pending":
         raise APIError("Your provider application is awaiting owner approval.", 403)
     if row["status"] == "rejected":

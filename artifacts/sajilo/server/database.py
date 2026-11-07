@@ -137,7 +137,13 @@ def initialize():
     with connect() as conn:
         conn.execute("SELECT pg_advisory_xact_lock(727402)")
         if conn.execute("SELECT 1 FROM settings WHERE key='initialized'").fetchone():
-            return
+            seeded = True
+        else:
+            seeded = False
+    if seeded:
+        return backfill_phone_keys()
+    with connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(727402)")
         for values in CATEGORIES:
             conn.execute("INSERT INTO categories(name,description,icon,base_price) VALUES (?,?,?,?) "
                          "ON CONFLICT DO NOTHING", values)
@@ -146,6 +152,20 @@ def initialize():
             VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING
         """, ("Sajilo Owner", "admin", "", generate_password_hash("ChangeMe123"), "admin", "approved", 1))
         conn.execute("INSERT INTO settings VALUES ('initialized','1') ON CONFLICT DO NOTHING")
+
+
+def backfill_phone_keys():
+    """Give accounts created before mobile login existed a normalised phone key (data only)."""
+    from .security import phone_key
+    with connect() as conn:
+        conn.execute("SELECT pg_advisory_xact_lock(727403)")
+        rows = conn.execute("SELECT id,mobile FROM users WHERE phone_key IS NULL AND role<>'admin'").fetchall()
+        for row in rows:
+            try:
+                with conn._conn.transaction():
+                    conn.execute("UPDATE users SET phone_key=? WHERE id=?", (phone_key(row["mobile"]), row["id"]))
+            except IntegrityError:
+                pass  # duplicate mobile on same role: that account keeps signing in with email
 
 
 def public_user(row):
@@ -161,7 +181,8 @@ def public_user(row):
 def categories():
     rows = get_db().execute("""
         SELECT c.*, (SELECT COUNT(*) FROM provider_profiles p JOIN users u ON u.id=p.user_id
-                     WHERE p.category_id=c.id AND u.status='approved') AS provider_count
+                     WHERE p.category_id=c.id AND u.status='approved') AS provider_count,
+               (SELECT version FROM category_images i WHERE i.category_id=c.id) AS image_version
         FROM categories c ORDER BY c.id
     """).fetchall()
     return [dict(row) for row in rows]

@@ -67,6 +67,18 @@ def phone(data, key):
     return value
 
 
+def phone_key(value):
+    """Normalised digits used to identify an account by mobile number (India default +91)."""
+    digits = re.sub(r"\D", "", value or "").lstrip("0")
+    return "91" + digits if len(digits) == 10 else digits
+
+
+def optional_email(data):
+    if not str(data.get("email") or "").strip():
+        return None
+    return email(data)
+
+
 def email(data):
     value = text(data, "email", 3, 254).lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value):
