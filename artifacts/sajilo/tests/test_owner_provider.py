@@ -146,6 +146,34 @@ class OwnerProviderTests(unittest.TestCase):
         self.assertEqual(customer.post(f"{url}/feedback", json={"rating": 5}, headers=ch).status_code, 409)
         self.assertEqual(worker.post(f"{url}/feedback", json={"rating": 5}, headers=wh).status_code, 403)
 
+    def test_password_reset_code_and_admin_recovery(self):
+        provider = self.post().json
+        guest = self.app.test_client()
+        h = {"X-CSRF-Token": guest.get("/sajilo-api/session").json["csrf"]}
+        reset = lambda code, pw="NewProviderPass1!": guest.post("/sajilo-api/auth/reset", headers=h, json=dict(
+            identifier="9876543210", role="provider", code=code, new_password=pw))
+        self.assertEqual(reset("123456").status_code, 403)
+        code = self.client.post(f"/sajilo-api/owner/users/{provider['id']}/reset-code", headers=self.headers).json["code"]
+        self.assertEqual(guest.post(f"/sajilo-api/owner/users/{provider['id']}/reset-code", headers=h).status_code, 401)
+        self.assertEqual(reset(code, "short").status_code, 400)
+        self.assertEqual(reset(code).status_code, 200)
+        self.assertEqual(reset(code).status_code, 403)  # single use
+        ok = guest.post("/sajilo-api/auth/login", headers=h, json=dict(
+            identifier="9876543210", password="NewProviderPass1!", role="provider"))
+        self.assertEqual(ok.status_code, 200)
+        self.assertEqual(self.client.post("/sajilo-api/owner/users/1/reset-code", headers=self.headers).status_code, 404)
+        guest = self.app.test_client()
+        h = {"X-CSRF-Token": guest.get("/sajilo-api/session").json["csrf"]}
+        rec = lambda **d: guest.post("/sajilo-api/owner/recover", headers=h, json=d)
+        os.environ.pop("ADMIN_RECOVERY_KEY", None)
+        self.assertEqual(rec(key="x" * 20, new_password="BrandNewOwner123!").status_code, 503)
+        os.environ["ADMIN_RECOVERY_KEY"] = "recovery-key-for-tests"
+        self.addCleanup(os.environ.pop, "ADMIN_RECOVERY_KEY", None)
+        self.assertEqual(rec(key="wrong-key-wrong", new_password="BrandNewOwner123!").status_code, 403)
+        self.assertEqual(rec(key="recovery-key-for-tests", new_password="BrandNewOwner123!").status_code, 200)
+        login = guest.post("/sajilo-api/owner/login", headers=h, json=dict(username="admin", password="BrandNewOwner123!"))
+        self.assertEqual(login.status_code, 200)
+
     def post(self, **changes):
         return self.client.post("/sajilo-api/owner/providers",
                                 json={**self.data, **changes}, headers=self.headers)

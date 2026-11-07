@@ -89,6 +89,9 @@ def create_app():
     @app.get("/provider/register")
     @app.get("/provider/dashboard")
     @app.get("/owner-admin")
+    @app.get("/forgot-password")
+    @app.get("/provider/forgot-password")
+    @app.get("/owner-admin/recover")
     def frontend():
         return render_template("index.html")
 

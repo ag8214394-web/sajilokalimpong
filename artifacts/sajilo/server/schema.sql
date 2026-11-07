@@ -67,3 +67,8 @@ CREATE TABLE IF NOT EXISTS category_images (
     data BYTEA NOT NULL,
     version INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS password_resets (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    code_hash TEXT NOT NULL,
+    expires_at BIGINT NOT NULL
+);
