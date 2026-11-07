@@ -181,8 +181,13 @@ function authPage(role, mode) {
 
 function resetPage(role) {
   const back = role === "provider" ? "/provider/login" : "/login";
-  show(`<div class="auth card" style="padding:28px"><h1 style="font-size:2rem">Reset password</h1><div class="note">Message Sajilo admin on WhatsApp: <a href="https://wa.me/917407100175" target="_blank" rel="noopener">+91 74071 00175</a>. After checking who you are, admin sends you a 6-digit reset code (valid for 1 hour). Enter it below.</div><div id="msg"></div>
-  <form id="rf"><div class="field"><label for="ri">Mobile number or email</label><input id="ri" required autocomplete="username"></div><div class="field"><label for="rc">Reset code</label><input id="rc" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div><div class="field"><label for="rp">New password (min 8 characters)</label><input id="rp" type="password" autocomplete="new-password" required></div><button class="btn" style="width:100%">Change password</button></form><p style="margin-bottom:0"><a href="${back}" data-link>Back to log in</a></p></div>`);
+  show(`<div class="auth card" style="padding:28px"><h1 style="font-size:2rem">Reset password</h1><div class="note">Enter your mobile number and tap <strong>Send code on WhatsApp</strong>. The 6-digit code is valid for 10 minutes. Not received? Message Sajilo admin on WhatsApp: <a href="https://wa.me/917407100175" target="_blank" rel="noopener">+91 74071 00175</a>.</div><div id="msg"></div>
+  <form id="rf"><div class="field"><label for="ri">Mobile number or email</label><input id="ri" required autocomplete="username"></div><button type="button" class="btn alt" id="sendcode" style="margin-bottom:14px">Send code on WhatsApp</button><div class="field"><label for="rc">Reset code</label><input id="rc" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div><div class="field"><label for="rp">New password (min 8 characters)</label><input id="rp" type="password" autocomplete="new-password" required></div><button class="btn" style="width:100%">Change password</button></form><p style="margin-bottom:0"><a href="${back}" data-link>Back to log in</a></p></div>`);
+  $("#sendcode").onclick = async (e) => {
+    const id = $("#ri").value.trim(); if (!id) return toast("Enter your mobile number first."); if (busy) return; busy = true; const b = e.currentTarget; b.disabled = true;
+    try { const r = await api("/auth/reset/request", { method: "POST", body: { identifier: id, role } }); $("#msg").innerHTML = `<div class="note">${esc(r.message)}</div>`; $("#rc").focus(); }
+    catch (er) { $("#msg").innerHTML = errBox(er.message); icons_(); } finally { busy = false; setTimeout(() => (b.disabled = false), 30000); }
+  };
   $("#rf").onsubmit = async (e) => {
     e.preventDefault(); if (busy) return; busy = true; const b = e.submitter; b.disabled = true;
     try { await api("/auth/reset", { method: "POST", body: { identifier: $("#ri").value.trim(), role, code: $("#rc").value.trim(), new_password: $("#rp").value } }); toast("Password changed. Please log in."); go(back); }
