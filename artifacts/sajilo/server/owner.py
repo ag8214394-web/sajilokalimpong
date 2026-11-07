@@ -193,6 +193,39 @@ def issue_reset_code(user_id):
     return jsonify(code=code, expires_in_minutes=60)
 
 
+@owner.post("/bookings/<int:booking_id>/payment")
+@require_role("admin")
+def set_payment(booking_id):
+    data = body()
+    status = data.get("status")
+    if status not in ("Paid", "Unpaid"):
+        raise APIError("Choose Paid or Unpaid.")
+    method = data.get("method") if status == "Paid" else None
+    if status == "Paid" and method not in ("Cash", "UPI", "Other"):
+        raise APIError("Choose Cash, UPI or Other.")
+    db = get_db()
+    with db:
+        row = db.execute("SELECT status FROM bookings WHERE id=?", (booking_id,)).fetchone()
+        if not row:
+            raise APIError("Booking not found.", 404)
+        if row["status"] == "Cancelled":
+            raise APIError("Cancelled bookings cannot take payments.", 409)
+        db.execute("""UPDATE bookings SET payment_status=?,payment_method=?,
+                      paid_at=CASE WHEN ?='Paid' THEN to_char(now() AT TIME ZONE 'utc','YYYY-MM-DD"T"HH24:MI:SS"Z"') ELSE NULL END
+                      WHERE id=?""", (status, method, status, booking_id))
+    return jsonify(booking_record(booking_id, keep_code=True))
+
+
+@owner.delete("/photos/<int:photo_id>")
+@require_role("admin")
+def delete_photo(photo_id):
+    with get_db() as db:
+        cursor = db.execute("DELETE FROM provider_photos WHERE id=?", (photo_id,))
+        if cursor.rowcount == 0:
+            raise APIError("Photo not found.", 404)
+    return jsonify(message="Photo removed.")
+
+
 def category_input(data):
     name = text(data, "name", 2, 80)
     description = text(data, "description", 1, 500)

@@ -134,3 +134,17 @@ mtime_ms = 1794082077817
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/469d1269-a6d4-457b-8eb8-3f4e42c3c38a/201adee9-6bd0-4f04-95c1-b3cba1a33a23"
 storage_version_token = "1794082084378798"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "MGx5JkLdr2zQcjmbjDKpM"
+uri = "file://deliverables/sajilo-social/google-business-profile.txt"
+type = "text"
+title = "Google Business Profile guide"
+description = "Step by step setup, description and first posts"
+logical_id = "f52bf3dd-5521-4957-973b-ff42ada17863"
+content_hash = "sha256:34f636b999a5e22478cc621306fda58d604304521524927b0012206ce121758f"
+size = 1645
+mtime_ms = 1794087574315
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/f52bf3dd-5521-4957-973b-ff42ada17863/7286e7b4-fd8b-454b-8d6f-2c679f6820e1"
+storage_version_token = "1794087577765989"
+content_type = "text/plain"

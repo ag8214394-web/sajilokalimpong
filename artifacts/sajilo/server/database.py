@@ -193,7 +193,9 @@ def provider_record(provider_id, private=False):
         SELECT u.id,u.name,u.email,u.mobile,u.status,p.city,p.category_id,p.experience,p.bio,
                c.name AS category_name,
                (SELECT ROUND(AVG(rating)::numeric,1)::float FROM bookings WHERE provider_id=u.id AND rating IS NOT NULL) AS avg_rating,
-               (SELECT COUNT(rating) FROM bookings WHERE provider_id=u.id) AS rating_count
+               (SELECT COUNT(rating) FROM bookings WHERE provider_id=u.id) AS rating_count,
+               (SELECT id FROM provider_photos WHERE user_id=u.id AND kind='profile' ORDER BY id DESC LIMIT 1) AS profile_photo,
+               COALESCE((SELECT array_agg(id ORDER BY id) FROM provider_photos WHERE user_id=u.id AND kind='work'),'{}') AS work_photos
         FROM users u JOIN provider_profiles p ON p.user_id=u.id
         JOIN categories c ON c.id=p.category_id WHERE u.id=?
     """, (provider_id,)).fetchone()

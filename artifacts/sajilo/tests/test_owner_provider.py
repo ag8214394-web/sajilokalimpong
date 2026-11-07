@@ -195,6 +195,39 @@ class OwnerProviderTests(unittest.TestCase):
         self.assertEqual(customer.post(f"/sajilo-api/bookings/{active}/cancel", headers=h).json["status"], "Cancelled")
         self.assertEqual(self.client.post(f"/sajilo-api/bookings/{active}/cancel", headers=self.headers).status_code, 403)
 
+    def test_payment_record_and_provider_photos(self):
+        provider = self.post().json
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('Test Customer','customer@example.test','9876543211','x','customer','approved')
+            """).lastrowid
+        bid = self.add_booking(provider["id"], customer_id, "Completed")
+        url = f"/sajilo-api/owner/bookings/{bid}/payment"
+        self.assertEqual(self.client.post(url, json={"status": "Paid"}, headers=self.headers).status_code, 400)
+        paid = self.client.post(url, json={"status": "Paid", "method": "UPI"}, headers=self.headers).json
+        self.assertEqual((paid["payment_status"], paid["payment_method"]), ("Paid", "UPI"))
+        self.assertTrue(paid["paid_at"])
+        self.assertEqual(self.client.post(url, json={"status": "Unpaid"}, headers=self.headers).json["payment_method"], None)
+        worker = self.app.test_client()
+        with worker.session_transaction() as session:
+            session.update(uid=provider["id"], version=1, csrf="w")
+        h = {"X-CSRF-Token": "w"}
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+        self.assertEqual(worker.put("/sajilo-api/provider/photos/work", data=b"nope", headers=h).status_code, 400)
+        self.assertEqual(worker.put("/sajilo-api/provider/photos/profile", data=png, headers=h).status_code, 200)
+        for _ in range(6):
+            r = worker.put("/sajilo-api/provider/photos/work", data=png, headers=h)
+            self.assertEqual(r.status_code, 200)
+        self.assertEqual(worker.put("/sajilo-api/provider/photos/work", data=png, headers=h).status_code, 409)
+        listed = self.app.test_client().get("/sajilo-api/providers").json[0]
+        self.assertEqual(len(listed["work_photos"]), 6)
+        guest = self.app.test_client()
+        self.assertEqual(guest.get(f"/sajilo-api/photos/{listed['profile_photo']}").data, png)
+        self.assertEqual(guest.put("/sajilo-api/provider/photos/work", data=png).status_code, 403)
+        self.assertEqual(self.client.delete(f"/sajilo-api/owner/photos/{listed['work_photos'][0]}", headers=self.headers).status_code, 200)
+        self.assertEqual(worker.delete(f"/sajilo-api/provider/photos/{listed['work_photos'][1]}", headers=h).status_code, 200)
+
     def post(self, **changes):
         return self.client.post("/sajilo-api/owner/providers",
                                 json={**self.data, **changes}, headers=self.headers)

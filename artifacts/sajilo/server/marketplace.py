@@ -37,6 +37,70 @@ def category_image(category_id):
     return response
 
 
+MAX_PHOTO_BYTES = 1024 * 1024
+MAX_WORK_PHOTOS = 6
+
+
+def photo_type(data):
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+@marketplace.get("/photos/<int:photo_id>")
+def provider_photo(photo_id):
+    row = get_db().execute("""SELECT ph.content_type,ph.data FROM provider_photos ph JOIN users u ON u.id=ph.user_id
+                              WHERE ph.id=? AND u.status='approved'""", (photo_id,)).fetchone()
+    if not row:
+        raise APIError("Photo not found.", 404)
+    response = Response(bytes(row["data"]), mimetype=row["content_type"])
+    response.headers["Cache-Control"] = "public, max-age=86400"
+    return response
+
+
+@marketplace.put("/provider/photos/<kind>")
+@require_role("provider")
+def upload_photo(kind):
+    if kind not in ("profile", "work"):
+        raise APIError("Choose profile or work photo.", 404)
+    request.max_content_length = MAX_PHOTO_BYTES
+    data = request.get_data()
+    content_type = photo_type(data)
+    if not content_type:
+        raise APIError("Upload a PNG, JPEG or WebP image under 1 MB.")
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if kind == "work" and db.execute("SELECT COUNT(*) FROM provider_photos WHERE user_id=? AND kind='work'",
+                                         (g.user["id"],)).fetchone()[0] >= MAX_WORK_PHOTOS:
+            raise APIError(f"You can keep up to {MAX_WORK_PHOTOS} work photos. Delete one first.", 409)
+        if kind == "profile":
+            db.execute("DELETE FROM provider_photos WHERE user_id=? AND kind='profile'", (g.user["id"],))
+        db.execute("INSERT INTO provider_photos(user_id,kind,content_type,data) VALUES (?,?,?,?)",
+                   (g.user["id"], kind, content_type, data))
+    return jsonify(provider_record(g.user["id"]))
+
+
+@marketplace.delete("/provider/photos/<int:photo_id>")
+@require_role("provider")
+def delete_own_photo(photo_id):
+    with get_db() as db:
+        cursor = db.execute("DELETE FROM provider_photos WHERE id=? AND user_id=?", (photo_id, g.user["id"]))
+        if cursor.rowcount == 0:
+            raise APIError("Photo not found.", 404)
+    return jsonify(provider_record(g.user["id"]))
+
+
+@marketplace.get("/provider/me")
+@require_role("provider")
+def my_provider():
+    return jsonify(provider_record(g.user["id"]))
+
+
 @marketplace.get("/locations")
 def locations():
     return jsonify(["Kalimpong, West Bengal, India"])
