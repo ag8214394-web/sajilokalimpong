@@ -74,6 +74,43 @@ class OwnerProviderTests(unittest.TestCase):
         self.assertEqual(customer.get("/sajilo-api/bookings").json[0]["price"], 750)
         self.assertEqual(customer.patch(url, json={"price": 1}, headers={"X-CSRF-Token": "c"}).status_code, 403)
 
+    def test_customer_signs_up_and_logs_in_with_mobile_without_email(self):
+        guest = self.app.test_client()
+        csrf = guest.get("/sajilo-api/session").json["csrf"]
+        headers = {"X-CSRF-Token": csrf}
+        r = guest.post("/sajilo-api/auth/register", headers=headers, json=dict(
+            name="Mobile Customer", mobile="98765 43210", password="CustomerPass123!", role="customer"))
+        self.assertEqual(r.status_code, 201, r.json)
+        self.assertIsNone(r.json["user"]["email"])
+        for identifier in ("9876543210", "+91 98765-43210", "09876543210"):
+            other = self.app.test_client()
+            token = other.get("/sajilo-api/session").json["csrf"]
+            ok = other.post("/sajilo-api/auth/login", headers={"X-CSRF-Token": token}, json=dict(
+                identifier=identifier, password="CustomerPass123!", role="customer"))
+            self.assertEqual(ok.status_code, 200, identifier)
+        dup = self.app.test_client()
+        token = dup.get("/sajilo-api/session").json["csrf"]
+        self.assertEqual(dup.post("/sajilo-api/auth/register", headers={"X-CSRF-Token": token}, json=dict(
+            name="Other", mobile="9876543210", password="CustomerPass123!", role="customer")).status_code, 409)
+        bad = dup.post("/sajilo-api/auth/login", headers={"X-CSRF-Token": token}, json=dict(
+            identifier="9876543210", password="wrong-password", role="customer"))
+        self.assertEqual(bad.status_code, 401)
+
+    def test_admin_uploads_category_image(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"0" * 50
+        url = "/sajilo-api/owner/categories/1/image"
+        self.assertEqual(self.client.put(url, data=b"not an image", headers=self.headers).status_code, 400)
+        r = self.client.put(url, data=png, headers=self.headers, content_type="image/png")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json["image_version"], 1)
+        guest = self.app.test_client()
+        img = guest.get("/sajilo-api/categories/1/image")
+        self.assertEqual((img.status_code, img.mimetype, img.data), (200, "image/png", png))
+        self.assertEqual(guest.put(url, data=png).status_code, 403)
+        self.assertEqual(self.client.put(url, data=png, headers=self.headers).json["image_version"], 2)
+        self.assertEqual(self.client.delete(url, headers=self.headers).json["image_version"], None)
+        self.assertEqual(guest.get("/sajilo-api/categories/1/image").status_code, 404)
+
     def post(self, **changes):
         return self.client.post("/sajilo-api/owner/providers",
                                 json={**self.data, **changes}, headers=self.headers)
@@ -175,7 +212,7 @@ class OwnerProviderTests(unittest.TestCase):
 
     def test_provider_cannot_cancel_another_providers_or_completed_job(self):
         provider = self.post().json
-        other_data = dict(self.data, email="another-provider@example.test")
+        other_data = dict(self.data, email="another-provider@example.test", mobile="9876543299")
         other_provider = self.post(**other_data).json
         with database.connect() as db:
             customer_id = db.execute("""

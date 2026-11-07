@@ -1,5 +1,5 @@
 from datetime import datetime, timezone, timedelta
-from flask import Blueprint, jsonify, request, g
+from flask import Blueprint, Response, jsonify, request, g
 from .database import get_db, categories, provider_record, BOOKING_SELECT, booking_data, booking_record
 from .security import APIError, body, text, phone, integer, number, require_role
 
@@ -15,6 +15,17 @@ def health():
 @marketplace.get("/categories")
 def list_categories():
     return jsonify(categories())
+
+
+@marketplace.get("/categories/<int:category_id>/image")
+def category_image(category_id):
+    row = get_db().execute("SELECT content_type,data FROM category_images WHERE category_id=?",
+                           (category_id,)).fetchone()
+    if not row:
+        raise APIError("Image not found.", 404)
+    response = Response(bytes(row["data"]), mimetype=row["content_type"])
+    response.headers["Cache-Control"] = "public, max-age=86400"
+    return response
 
 
 @marketplace.get("/locations")

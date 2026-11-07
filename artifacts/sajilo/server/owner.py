@@ -1,10 +1,23 @@
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 from werkzeug.security import generate_password_hash
 from .database import IntegrityError, get_db, categories, provider_record, booking_record
-from .security import APIError, body, text, number, integer, email, phone, password, require_role
+from .security import APIError, body, text, number, integer, email, phone, phone_key, password, require_role
 from .marketplace import approved_provider
 
 owner = Blueprint("owner", __name__, url_prefix="/sajilo-api/owner")
+MAX_IMAGE_BYTES = 1024 * 1024
+
+
+def image_type(data):
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 ICONS = {"wrench", "hammer", "car", "zap", "snowflake", "paintbrush", "sparkles", "settings"}
 
 
@@ -89,16 +102,16 @@ def create_provider():
             if not db.execute("SELECT id FROM categories WHERE id=?", (category_id,)).fetchone():
                 raise APIError("Choose an available service category.")
             cursor = db.execute("""
-                INSERT INTO users(name,email,mobile,password_hash,role,status)
-                VALUES (?,?,?,?, 'provider',?)
-            """, (name, address, mobile, hashed, status))
+                INSERT INTO users(name,email,mobile,phone_key,password_hash,role,status)
+                VALUES (?,?,?,?,?, 'provider',?)
+            """, (name, address, mobile, phone_key(mobile), hashed, status))
             uid = cursor.lastrowid
             db.execute("""
                 INSERT INTO provider_profiles(user_id,category_id,city,experience,bio)
                 VALUES (?,?,?,?,?)
             """, (uid, category_id, city, experience, bio))
     except IntegrityError:
-        raise APIError("An account with this email already exists.", 409)
+        raise APIError("An account with this mobile number or email already exists.", 409)
     return jsonify(provider_record(uid, private=True)), 201
 
 
@@ -180,6 +193,35 @@ def update_category(category_id):
                 raise APIError("Category not found.", 404)
     except IntegrityError:
         raise APIError("A category with this name already exists.", 409)
+    return jsonify(next(c for c in categories() if c["id"] == category_id))
+
+
+@owner.put("/categories/<int:category_id>/image")
+@require_role("admin")
+def upload_category_image(category_id):
+    request.max_content_length = MAX_IMAGE_BYTES
+    data = request.get_data()
+    kind = image_type(data)
+    if not kind:
+        raise APIError("Upload a PNG, JPEG or WebP image under 1 MB.")
+    db = get_db()
+    with db:
+        if not db.execute("SELECT 1 FROM categories WHERE id=?", (category_id,)).fetchone():
+            raise APIError("Category not found.", 404)
+        db.execute("""
+            INSERT INTO category_images(category_id,content_type,data) VALUES (?,?,?)
+            ON CONFLICT (category_id) DO UPDATE
+            SET content_type=EXCLUDED.content_type,data=EXCLUDED.data,
+                version=category_images.version+1
+        """, (category_id, kind, data))
+    return jsonify(next(c for c in categories() if c["id"] == category_id))
+
+
+@owner.delete("/categories/<int:category_id>/image")
+@require_role("admin")
+def delete_category_image(category_id):
+    with get_db() as db:
+        db.execute("DELETE FROM category_images WHERE category_id=?", (category_id,))
     return jsonify(next(c for c in categories() if c["id"] == category_id))
 
 
