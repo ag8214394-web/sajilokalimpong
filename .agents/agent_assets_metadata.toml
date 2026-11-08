@@ -162,3 +162,33 @@ mtime_ms = 1794104447427
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/a3d47c73-5a81-4945-89ad-79b81b3dcbd6/e9043675-39ba-4a64-8456-52240a426ae1"
 storage_version_token = "1794104449930364"
 content_type = "application/octet-stream"
+
+[[outputs]]
+id = "YKbZOl6FrmeJUf0IwQHDz"
+uri = "file://generated-artifacts/reel/voice.mp3"
+type = "audio"
+title = "sajilo reel voice"
+description = "Text-to-speech audio: कालिम्पोंग में घर का कोई भी काम? सजीलो है ना! प्लंबर, इलेक्ट्रीशियन, मैकेनिक, पेंटर, सफाई, सब एक ही जगह। प्रोवाइडर की फोटो, रेटिंग और काम की तस्वीरें देखिए, और एक टैप में बुक की…"
+logical_id = "e2b851db-0c4f-4ebd-9e43-8ba0addaa7de"
+
+[[outputs]]
+id = "l6tT7FMOJeU7LjJNz9H0y"
+uri = "file://generated-artifacts/reel/music.mp3"
+type = "audio"
+title = "generated_music"
+description = "Generated music: Light upbeat Indian-pop instrumental, warm, friendly, soft tabla and guitar, advertising bed"
+logical_id = "0ca35950-cadb-4cef-ab6e-e716a01e44c9"
+
+[[outputs]]
+id = "wY-N7o0sGnwy1aGIJnuAn"
+uri = "file://deliverables/sajilo-social/sajilo-reel-30s-voice.mp4"
+type = "video"
+title = "Sajilo 30 sec reel (voiceover)"
+description = "9:16, 30 seconds, Hindi voiceover with site details"
+logical_id = "d40dcf84-14a1-416f-a483-6a143e28fff6"
+content_hash = "sha256:1862487e54a517dff8bdd5a3165afdda83903fd526cec461871ff4b91dceb570"
+size = 1378767
+mtime_ms = 1794117681629
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/d40dcf84-14a1-416f-a483-6a143e28fff6/fda0abc6-beae-4c18-a693-bb2216062625"
+storage_version_token = "1794117684395667"
+content_type = "video/mp4"
