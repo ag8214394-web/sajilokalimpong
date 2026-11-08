@@ -188,6 +188,12 @@ def categories():
     return [dict(row) for row in rows]
 
 
+def membership_fees():
+    rows = get_db().execute("SELECT key,value FROM settings WHERE key IN ('membership_monthly_fee','membership_annual_fee')").fetchall()
+    values = {row["key"]: float(row["value"]) for row in rows}
+    return {"monthly": values.get("membership_monthly_fee"), "annual": values.get("membership_annual_fee")}
+
+
 def provider_record(provider_id, private=False):
     row = get_db().execute("""
         SELECT u.id,u.name,u.email,u.mobile,u.status,p.city,p.category_id,p.experience,p.bio,
@@ -195,7 +201,11 @@ def provider_record(provider_id, private=False):
                (SELECT ROUND(AVG(rating)::numeric,1)::float FROM bookings WHERE provider_id=u.id AND rating IS NOT NULL) AS avg_rating,
                (SELECT COUNT(rating) FROM bookings WHERE provider_id=u.id) AS rating_count,
                (SELECT id FROM provider_photos WHERE user_id=u.id AND kind='profile' ORDER BY id DESC LIMIT 1) AS profile_photo,
-               COALESCE((SELECT array_agg(id ORDER BY id) FROM provider_photos WHERE user_id=u.id AND kind='work'),'{}') AS work_photos
+               COALESCE((SELECT array_agg(id ORDER BY id) FROM provider_photos WHERE user_id=u.id AND kind='work'),'{}') AS work_photos,
+               (SELECT expires_on FROM provider_memberships WHERE user_id=u.id ORDER BY expires_on DESC LIMIT 1) AS membership_expires,
+               (SELECT plan FROM provider_memberships WHERE user_id=u.id ORDER BY expires_on DESC LIMIT 1) AS membership_plan,
+               EXISTS(SELECT 1 FROM provider_memberships WHERE user_id=u.id
+                      AND expires_on >= to_char(now() AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD')) AS membership_active
         FROM users u JOIN provider_profiles p ON p.user_id=u.id
         JOIN categories c ON c.id=p.category_id WHERE u.id=?
     """, (provider_id,)).fetchone()

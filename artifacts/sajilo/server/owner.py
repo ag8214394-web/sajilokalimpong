@@ -2,7 +2,8 @@ from flask import Blueprint, jsonify, request
 from werkzeug.security import generate_password_hash
 import secrets
 import time
-from .database import IntegrityError, get_db, categories, provider_record, booking_record
+from datetime import date, datetime, timedelta, timezone
+from .database import membership_fees, IntegrityError, get_db, categories, provider_record, booking_record
 from .security import APIError, body, text, number, integer, email, phone, phone_key, password, require_role
 from .marketplace import approved_provider, notify_customer
 
@@ -214,6 +215,61 @@ def set_payment(booking_id):
                       paid_at=CASE WHEN ?='Paid' THEN to_char(now() AT TIME ZONE 'utc','YYYY-MM-DD"T"HH24:MI:SS"Z"') ELSE NULL END
                       WHERE id=?""", (status, method, status, booking_id))
     return jsonify(booking_record(booking_id, keep_code=True))
+
+
+@owner.get("/membership-fees")
+@require_role("admin")
+def get_membership_fees():
+    return jsonify(membership_fees())
+
+
+@owner.put("/membership-fees")
+@require_role("admin")
+def set_membership_fees():
+    data = body()
+    db = get_db()
+    with db:
+        for plan in ("monthly", "annual"):
+            raw = data.get(plan)
+            if raw in (None, ""):
+                db.execute("DELETE FROM settings WHERE key=?", (f"membership_{plan}_fee",))
+                continue
+            try:
+                fee = float(raw)
+            except (TypeError, ValueError):
+                raise APIError(f"Enter a valid {plan} fee.")
+            if not 0 < fee <= 1000000:
+                raise APIError(f"Enter a valid {plan} fee.")
+            db.execute("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
+                       (f"membership_{plan}_fee", str(fee)))
+    return jsonify(membership_fees())
+
+
+@owner.post("/providers/<int:provider_id>/membership")
+@require_role("admin")
+def add_membership(provider_id):
+    data = body()
+    plan, method = data.get("plan"), data.get("method")
+    if plan not in ("monthly", "annual"):
+        raise APIError("Choose monthly or annual.")
+    if method not in ("Cash", "UPI", "Other"):
+        raise APIError("Choose Cash, UPI or Other.")
+    fee = membership_fees()[plan]
+    if fee is None:
+        raise APIError(f"Set the {plan} fee first.", 409)
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        record = provider_record(provider_id)
+        if not record:
+            raise APIError("Provider not found.", 404)
+        today = datetime.now(timezone(timedelta(hours=5, minutes=30))).date()
+        current = record.get("membership_expires")
+        start = max(today, date.fromisoformat(current) + timedelta(days=1)) if current else today
+        end = start + timedelta(days=30 if plan == "monthly" else 365)
+        db.execute("INSERT INTO provider_memberships(user_id,plan,amount,method,starts_on,expires_on) VALUES (?,?,?,?,?,?)",
+                   (provider_id, plan, fee, method, start.isoformat(), end.isoformat()))
+    return jsonify(provider_record(provider_id, private=True))
 
 
 @owner.delete("/photos/<int:photo_id>")

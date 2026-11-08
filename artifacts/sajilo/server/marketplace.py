@@ -95,6 +95,13 @@ def delete_own_photo(photo_id):
     return jsonify(provider_record(g.user["id"]))
 
 
+@marketplace.get("/provider/membership")
+@require_role("provider")
+def my_membership_fees():
+    from .database import membership_fees
+    return jsonify(membership_fees())
+
+
 @marketplace.get("/provider/me")
 @require_role("provider")
 def my_provider():
