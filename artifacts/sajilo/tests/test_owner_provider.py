@@ -228,6 +228,24 @@ class OwnerProviderTests(unittest.TestCase):
         self.assertEqual(self.client.delete(f"/sajilo-api/owner/photos/{listed['work_photos'][0]}", headers=self.headers).status_code, 200)
         self.assertEqual(worker.delete(f"/sajilo-api/provider/photos/{listed['work_photos'][1]}", headers=h).status_code, 200)
 
+    def test_membership_fees_and_activation(self):
+        provider = self.post().json
+        base = f"/sajilo-api/owner/providers/{provider['id']}/membership"
+        self.assertEqual(self.client.post(base, json={"plan": "monthly", "method": "UPI"}, headers=self.headers).status_code, 409)
+        fees = self.client.put("/sajilo-api/owner/membership-fees", json={"monthly": 199, "annual": 1999}, headers=self.headers)
+        self.assertEqual(fees.json, {"monthly": 199.0, "annual": 1999.0})
+        self.assertEqual(self.client.put("/sajilo-api/owner/membership-fees", json={"monthly": -5}, headers=self.headers).status_code, 400)
+        first = self.client.post(base, json={"plan": "monthly", "method": "UPI"}, headers=self.headers).json
+        self.assertTrue(first["membership_active"])
+        second = self.client.post(base, json={"plan": "annual", "method": "Cash"}, headers=self.headers).json
+        self.assertGreater(second["membership_expires"], first["membership_expires"])
+        self.assertEqual(self.client.post(base, json={"plan": "weekly", "method": "UPI"}, headers=self.headers).status_code, 400)
+        worker = self.app.test_client()
+        with worker.session_transaction() as session:
+            session.update(uid=provider["id"], version=1, csrf="w")
+        self.assertEqual(worker.get("/sajilo-api/provider/membership").json["annual"], 1999.0)
+        self.assertEqual(self.app.test_client().get("/sajilo-api/provider/membership").status_code, 401)
+
     def post(self, **changes):
         return self.client.post("/sajilo-api/owner/providers",
                                 json={**self.data, **changes}, headers=self.headers)
