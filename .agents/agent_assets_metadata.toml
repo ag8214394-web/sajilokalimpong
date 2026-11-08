@@ -148,3 +148,17 @@ mtime_ms = 1794087574315
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/f52bf3dd-5521-4957-973b-ff42ada17863/7286e7b4-fd8b-454b-8d6f-2c679f6820e1"
 storage_version_token = "1794087577765989"
 content_type = "text/plain"
+
+[[outputs]]
+id = "ofdfLax-zqedTYl3tkWdW"
+uri = "file://deliverables/sajilo-android/Sajilo-1.2.2.aab"
+type = "unspecified"
+title = "Sajilo 1.2.2 (AAB)"
+description = "versionCode 5, package com.sajilokalimpong"
+logical_id = "a3d47c73-5a81-4945-89ad-79b81b3dcbd6"
+content_hash = "sha256:ff838a14223a05db541e1eadb6be17355da2be6726ed65cfea8803d3c81a7e4b"
+size = 13503
+mtime_ms = 1794104447427
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/a3d47c73-5a81-4945-89ad-79b81b3dcbd6/e9043675-39ba-4a64-8456-52240a426ae1"
+storage_version_token = "1794104449930364"
+content_type = "application/octet-stream"
