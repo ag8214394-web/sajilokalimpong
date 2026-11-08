@@ -1,7 +1,7 @@
 import secrets
 from datetime import datetime, timezone, timedelta
 from flask import Blueprint, Response, jsonify, request, g
-from .database import get_db, categories, provider_record, BOOKING_SELECT, booking_data, booking_record
+from .database import commission_for, get_db, categories, provider_record, BOOKING_SELECT, booking_data, booking_record
 from . import whatsapp
 from .security import APIError, body, text, phone, integer, number, require_role, check_login_limit
 
@@ -105,7 +105,7 @@ def my_membership_fees():
 @marketplace.get("/provider/me")
 @require_role("provider")
 def my_provider():
-    return jsonify(provider_record(g.user["id"]))
+    return jsonify(provider_record(g.user["id"], private=True))
 
 
 @marketplace.get("/locations")
@@ -233,6 +233,8 @@ def provider_update(booking_id):
             raise APIError(f"Only {expected} bookings can be marked {status.lower()}.", 409)
         db.execute("UPDATE bookings SET status=?,completion_code=CASE WHEN ?='Completed' THEN NULL ELSE completion_code END WHERE id=?",
                    (status, status, booking_id))
+        if status == "Completed":
+            db.execute("UPDATE bookings SET commission_percent=? WHERE id=?", (commission_for(db, row["provider_id"]), booking_id))
     messages = {"Accepted": "your provider has accepted the job.", "Completed": "the work is marked complete. Please rate it in the app.",
                 "Cancelled": "the provider cancelled this booking. Sajilo will help you."}
     notify_customer(booking_id, messages[status])

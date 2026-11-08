@@ -188,6 +188,12 @@ def categories():
     return [dict(row) for row in rows]
 
 
+def commission_for(db, provider_id):
+    row = db.execute("""SELECT COALESCE(p.commission_percent,(SELECT value::float FROM settings WHERE key='commission_percent'),0) AS pct
+                         FROM provider_profiles p WHERE p.user_id=?""", (provider_id,)).fetchone()
+    return row["pct"] if row else 0
+
+
 def membership_fees():
     rows = get_db().execute("SELECT key,value FROM settings WHERE key IN ('membership_monthly_fee','membership_annual_fee')").fetchall()
     values = {row["key"]: float(row["value"]) for row in rows}
@@ -205,7 +211,9 @@ def provider_record(provider_id, private=False):
                (SELECT expires_on FROM provider_memberships WHERE user_id=u.id ORDER BY expires_on DESC LIMIT 1) AS membership_expires,
                (SELECT plan FROM provider_memberships WHERE user_id=u.id ORDER BY expires_on DESC LIMIT 1) AS membership_plan,
                EXISTS(SELECT 1 FROM provider_memberships WHERE user_id=u.id
-                      AND expires_on >= to_char(now() AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD')) AS membership_active
+                      AND expires_on >= to_char(now() AT TIME ZONE 'Asia/Kolkata','YYYY-MM-DD')) AS membership_active,
+               p.commission_percent AS commission_override,
+               COALESCE(p.commission_percent, (SELECT value::float FROM settings WHERE key='commission_percent'), 0) AS commission_percent
         FROM users u JOIN provider_profiles p ON p.user_id=u.id
         JOIN categories c ON c.id=p.category_id WHERE u.id=?
     """, (provider_id,)).fetchone()
@@ -215,6 +223,8 @@ def provider_record(provider_id, private=False):
     if not private:
         data.pop("email")
         data.pop("mobile")
+        data.pop("commission_override")
+        data.pop("commission_percent")
     return data
 
 
@@ -240,6 +250,9 @@ def booking_data(row, keep_code=False):
     if keep_code:
         data["completion_code"] = code
     data.pop("customer_id", None)
+    viewer = getattr(g, "user", None)
+    if not viewer or viewer["role"] not in ("admin", "provider"):
+        data.pop("commission_percent", None)
     data["price_set"] = data["price"] is not None
     category_price = data.pop("category_price", None)
     if data["price"] is None:
