@@ -3,7 +3,7 @@ from werkzeug.security import generate_password_hash
 import secrets
 import time
 from datetime import date, datetime, timedelta, timezone
-from .database import membership_fees, IntegrityError, get_db, categories, provider_record, booking_record
+from .database import commission_for, membership_fees, IntegrityError, get_db, categories, provider_record, booking_record
 from .security import APIError, body, text, number, integer, email, phone, phone_key, password, require_role
 from .marketplace import approved_provider, notify_customer
 
@@ -36,6 +36,9 @@ def summary():
         total_bookings=sum(counts.values()), pending_bookings=counts.get("Pending", 0),
         completed_bookings=counts.get("Completed", 0), pending_providers=providers.get("pending", 0),
         approved_providers=providers.get("approved", 0),
+        commission_earned=db.execute("""SELECT COALESCE(SUM(COALESCE(b.price,c.base_price)*b.commission_percent/100),0)
+                                        FROM bookings b JOIN categories c ON c.id=b.category_id
+                                        WHERE b.status='Completed' AND b.commission_percent IS NOT NULL""").fetchone()[0],
         total_customers=db.execute("SELECT COUNT(*) FROM users WHERE role='customer'").fetchone()[0],
     )
 
@@ -158,6 +161,8 @@ def update_booking(booking_id):
             price = None if data["price"] is None else number(data, "price", 0, 1000000)
         db.execute("UPDATE bookings SET provider_id=?,status=?,price=? WHERE id=?",
                    (provider_id, status, price, booking_id))
+        if status == "Completed":
+            db.execute("UPDATE bookings SET commission_percent=? WHERE id=?", (commission_for(db, provider_id), booking_id))
     if status != row["status"]:
         notify_customer(booking_id, {"Approved": "approved. A provider is assigned to your job.", "Completed": "the work is marked complete. Please rate it in the app.",
                                      "Cancelled": "this booking was cancelled by Sajilo.", "Pending": "is back in review."}.get(status, f"status is now {status}."))
@@ -217,6 +222,47 @@ def set_payment(booking_id):
     return jsonify(booking_record(booking_id, keep_code=True))
 
 
+def percent_input(raw, allow_blank):
+    if raw in (None, ""):
+        if allow_blank:
+            return None
+        raise APIError("Enter a commission percent from 0 to 100.")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        raise APIError("Enter a commission percent from 0 to 100.")
+    if not 0 <= value <= 100:
+        raise APIError("Enter a commission percent from 0 to 100.")
+    return value
+
+
+@owner.get("/commission")
+@require_role("admin")
+def get_commission():
+    row = get_db().execute("SELECT value FROM settings WHERE key='commission_percent'").fetchone()
+    return jsonify(percent=float(row["value"]) if row else 0.0)
+
+
+@owner.put("/commission")
+@require_role("admin")
+def set_commission():
+    value = percent_input(body().get("percent"), False)
+    with get_db() as db:
+        db.execute("INSERT INTO settings(key,value) VALUES ('commission_percent',?) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value", (str(value),))
+    return jsonify(percent=value)
+
+
+@owner.put("/providers/<int:provider_id>/commission")
+@require_role("admin")
+def set_provider_commission(provider_id):
+    value = percent_input(body().get("percent"), True)
+    with get_db() as db:
+        cursor = db.execute("UPDATE provider_profiles SET commission_percent=? WHERE user_id=?", (value, provider_id))
+        if cursor.rowcount == 0:
+            raise APIError("Provider not found.", 404)
+    return jsonify(provider_record(provider_id, private=True))
+
+
 @owner.get("/membership-fees")
 @require_role("admin")
 def get_membership_fees():
@@ -255,6 +301,13 @@ def add_membership(provider_id):
     if method not in ("Cash", "UPI", "Other"):
         raise APIError("Choose Cash, UPI or Other.")
     fee = membership_fees()[plan]
+    if data.get("amount") not in (None, ""):
+        try:
+            fee = float(data["amount"])
+        except (TypeError, ValueError):
+            raise APIError("Enter a valid amount.")
+        if not 0 <= fee <= 1000000:
+            raise APIError("Enter a valid amount.")
     if fee is None:
         raise APIError(f"Set the {plan} fee first.", 409)
     db = get_db()

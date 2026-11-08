@@ -246,6 +246,35 @@ class OwnerProviderTests(unittest.TestCase):
         self.assertEqual(worker.get("/sajilo-api/provider/membership").json["annual"], 1999.0)
         self.assertEqual(self.app.test_client().get("/sajilo-api/provider/membership").status_code, 401)
 
+    def test_commission_default_override_and_snapshot(self):
+        provider = self.post().json
+        base = "/sajilo-api/owner"
+        self.assertEqual(self.client.put(base + "/commission", json={"percent": 101}, headers=self.headers).status_code, 400)
+        self.assertEqual(self.client.put(base + "/commission", json={"percent": 10}, headers=self.headers).json["percent"], 10.0)
+        self.assertEqual(self.client.get(f"/sajilo-api/providers").json[0].get("commission_percent"), None)
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('Comm Customer','comm@example.test','9876543222','x','customer','approved')
+            """).lastrowid
+        first = self.add_booking(provider["id"], customer_id, "Approved")
+        done = self.client.patch(f"{base}/bookings/{first}", json={"status": "Completed", "price": 1000}, headers=self.headers)
+        self.assertEqual(done.status_code, 200)
+        self.assertEqual(done.json["commission_percent"], 10.0)
+        over = self.client.put(f"{base}/providers/{provider['id']}/commission", json={"percent": 5}, headers=self.headers).json
+        self.assertEqual((over["commission_override"], over["commission_percent"]), (5.0, 5.0))
+        self.client.put(base + "/commission", json={"percent": 20}, headers=self.headers)
+        second = self.add_booking(provider["id"], customer_id, "Approved")
+        self.assertEqual(self.client.patch(f"{base}/bookings/{second}", json={"status": "Completed", "price": 1000}, headers=self.headers).json["commission_percent"], 5.0)
+        cleared = self.client.put(f"{base}/providers/{provider['id']}/commission", json={"percent": ""}, headers=self.headers).json
+        self.assertEqual((cleared["commission_override"], cleared["commission_percent"]), (None, 20.0))
+        self.assertEqual(self.client.get(base + "/summary").json["commission_earned"], 150.0)
+        self.client.put(base + "/membership-fees", json={"monthly": 199}, headers=self.headers)
+        custom = self.client.post(f"{base}/providers/{provider['id']}/membership", json={"plan": "monthly", "method": "UPI", "amount": 99}, headers=self.headers)
+        self.assertEqual(custom.status_code, 200)
+        with database.connect() as db:
+            self.assertEqual(db.execute("SELECT amount FROM provider_memberships WHERE user_id=?", (provider["id"],)).fetchone()[0], 99.0)
+
     def post(self, **changes):
         return self.client.post("/sajilo-api/owner/providers",
                                 json={**self.data, **changes}, headers=self.headers)
