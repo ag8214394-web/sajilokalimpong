@@ -4,6 +4,7 @@ import os
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 from werkzeug.security import generate_password_hash
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -56,6 +57,66 @@ class OwnerProviderTests(unittest.TestCase):
         self.assertNotIn("password_hash", rows[0])
         anonymous = self.app.test_client()
         self.assertEqual(anonymous.get("/sajilo-api/owner/customers").status_code, 401)
+
+    def test_booking_whatsapp_opt_in_sends_confirmation_to_booking_number(self):
+        provider = self.post().json
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,phone_key,password_hash,role,status)
+                VALUES ('WhatsApp Customer','wa@example.test','9876543210','919876543210','x','customer','approved')
+            """).lastrowid
+        customer = self.app.test_client()
+        with customer.session_transaction() as session:
+            session.update(uid=customer_id, version=1, csrf="customer-csrf")
+        payload = {
+            "category_id": 1, "address": "Test address, Kalimpong", "city": "Kalimpong",
+            "phone": "9876543210", "whatsapp_phone": "+91 9123456789", "whatsapp_opt_in": True,
+            "scheduled_at": "2027-01-01T12:00:00Z", "latitude": 27.0594, "longitude": 88.4692,
+        }
+        response = customer.post("/sajilo-api/bookings", json=payload, headers={"X-CSRF-Token": "customer-csrf"})
+        self.assertEqual(response.status_code, 201)
+        booking = response.json
+        self.assertEqual(booking["whatsapp_phone"], "919123456789")
+        self.assertTrue(booking["whatsapp_opt_in"])
+        with patch("server.marketplace.whatsapp.send_update") as send_update:
+            approved = self.client.patch(
+                f"/sajilo-api/owner/bookings/{booking['id']}",
+                json={"status": "Approved", "provider_id": provider["id"]},
+                headers=self.headers,
+            )
+        self.assertEqual(approved.status_code, 200)
+        send_update.assert_called_once()
+        recipient, message = send_update.call_args.args
+        self.assertEqual(recipient, "919123456789")
+        self.assertIn("booking confirm ho gayi", message)
+        self.assertIn("Plumbing", message)
+        self.assertIn(provider["name"], message)
+        self.assertIn("SJL-", message)
+
+        provider_client = self.app.test_client()
+        with provider_client.session_transaction() as session:
+            session.update(uid=provider["id"], version=1, csrf="provider-csrf")
+        provider_booking = provider_client.get("/sajilo-api/bookings").json[0]
+        self.assertNotIn("whatsapp_phone", provider_booking)
+        self.assertNotIn("whatsapp_opt_in", provider_booking)
+
+        payload["whatsapp_opt_in"] = False
+        payload["whatsapp_phone"] = ""
+        payload["scheduled_at"] = "2027-01-02T12:00:00Z"
+        no_opt_in = customer.post(
+            "/sajilo-api/bookings", json=payload, headers={"X-CSRF-Token": "customer-csrf"}
+        )
+        self.assertEqual(no_opt_in.status_code, 201)
+        self.assertFalse(no_opt_in.json["whatsapp_opt_in"])
+        self.assertIsNone(no_opt_in.json["whatsapp_phone"])
+        with patch("server.marketplace.whatsapp.send_update") as send_update:
+            approved_without_opt_in = self.client.patch(
+                f"/sajilo-api/owner/bookings/{no_opt_in.json['id']}",
+                json={"status": "Approved", "provider_id": provider["id"]},
+                headers=self.headers,
+            )
+        self.assertEqual(approved_without_opt_in.status_code, 200)
+        send_update.assert_not_called()
 
     def test_admin_sets_booking_price_and_customer_sees_it(self):
         with database.connect() as db:
