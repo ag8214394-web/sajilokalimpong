@@ -3,6 +3,6 @@ name: WhatsApp OTP and notifications
 description: How Sajilo sends WhatsApp codes/updates and what Meta setup is still missing
 ---
 Sending goes through Replit's whatsapp-business connector proxy using raw HTTP (server/whatsapp.py); the Python SDK package is not installable.
-Templates used: sajilo_login_code (AUTHENTICATION, submitted) and sajilo_booking_update (UTILITY, could not be created: Meta restricted the test WABA).
-**Why:** the connected number is Meta's test number; it can only message allow-listed recipients (max 5). Real users need the owner's own registered number + new WHATSAPP_PHONE_NUMBER_ID.
-**How to apply:** failures are logged, never block requests; admin-issued reset code remains the fallback.
+The owner reports that Sajilo's registered sender and approved booking template are ready. The configured Meta Graph API requests currently return 401 for the sender/WABA.
+**Why:** the Replit WhatsApp connection may still be authorized for a different Meta account or lack access to this sender; do not assume messages can be delivered until verified.
+**How to apply:** after reconnecting the WhatsApp Business integration with the Meta account that owns the sender, verify read access to the phone number and that the exact template name/language is APPROVED before claiming delivery works. Failures are logged and never block bookings.
