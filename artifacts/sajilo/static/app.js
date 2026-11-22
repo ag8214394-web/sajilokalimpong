@@ -217,7 +217,9 @@ async function book() {
   <form id="bf" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start" novalidate><div class="card"><div id="msg"></div>
   <div class="field"><label for="cat">Service</label><select id="cat" required>${catOpts(q.get("category_id"), "Choose a service")}</select><small class="muted" id="pr"></small></div>
   <div class="field"><label for="prov">Preferred provider (optional)</label><select id="prov"></select><div id="pe"></div></div>
-  <div class="row2"><div class="field"><label for="city">Location</label><input id="city" list="cities" value="${LOCATION}" required>${cityList()}</div><div class="field"><label for="phone">Phone</label><input id="phone" type="tel" value="${esc(S.user.mobile || "")}" required></div></div>
+  <div class="row2"><div class="field"><label for="city">Location</label><input id="city" list="cities" value="${LOCATION}" required>${cityList()}</div><div class="field"><label for="phone">Contact phone</label><input id="phone" type="tel" value="${esc(S.user.mobile || "")}" required></div></div>
+  <div class="field"><label for="wphone">WhatsApp number for booking updates</label><input id="wphone" type="tel" value="${esc(S.user.mobile || "")}" placeholder="98XXXXXXXX"><small class="muted">Add the number that can receive WhatsApp messages.</small></div>
+  <div class="field"><label style="display:flex;gap:10px;align-items:flex-start"><input id="waok" type="checkbox" style="width:auto;margin-top:4px"><span>Yes, send booking confirmation and status updates to this WhatsApp number.</span></label></div>
   <div class="field"><label for="addr">Address / landmark</label><input id="addr" required></div>
   <div class="field"><label for="when">Date and time</label><input id="when" type="datetime-local" min="${min}" required></div>
   <div class="field"><label for="notes">Notes (optional)</label><textarea id="notes" rows="3"></textarea></div></div>
@@ -249,10 +251,11 @@ async function book() {
     e.preventDefault(); if (busy) return; const v = (i) => $("#" + i).value.trim();
     const fail = (m) => { $("#msg").innerHTML = errBox(m); icons_(); $("#msg").scrollIntoView({ block: "center" }); };
     if (!v("cat") || !v("city") || !v("phone") || !v("addr") || !$("#when").value) return fail("Please fill in service, city, phone, address and date.");
+    if ($("#waok").checked && !v("wphone")) return fail("Enter a WhatsApp number or untick WhatsApp updates.");
     if (new Date($("#when").value) <= new Date()) return fail("Choose a date and time in the future.");
     if (!pin) return fail("Place the pin on the map so your provider can find you.");
     const btn = e.submitter; busy = true; btn.disabled = true;
-    const body = { category_id: Number(v("cat")), address: v("addr"), city: v("city"), phone: v("phone"), scheduled_at: new Date($("#when").value).toISOString(), latitude: pin.lat, longitude: pin.lng };
+    const body = { category_id: Number(v("cat")), address: v("addr"), city: v("city"), phone: v("phone"), whatsapp_phone: v("wphone"), whatsapp_opt_in: $("#waok").checked, scheduled_at: new Date($("#when").value).toISOString(), latitude: pin.lat, longitude: pin.lng };
     if (v("notes")) body.notes = v("notes"); if ($("#prov").value) body.provider_id = Number($("#prov").value);
     try { const b = await api("/bookings", { method: "POST", body }); toast("Booking " + b.reference + " received."); go("/dashboard"); } catch (er) { fail(er.message); } finally { busy = false; btn.disabled = false; }
   };

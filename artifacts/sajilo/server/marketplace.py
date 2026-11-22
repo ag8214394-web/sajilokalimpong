@@ -3,16 +3,34 @@ from datetime import datetime, timezone, timedelta
 from flask import Blueprint, Response, jsonify, request, g
 from .database import commission_for, get_db, categories, provider_record, BOOKING_SELECT, booking_data, booking_record
 from . import whatsapp
-from .security import APIError, body, text, phone, integer, number, require_role, check_login_limit
+from .security import APIError, body, text, phone, phone_key, integer, number, require_role, check_login_limit
 
 marketplace = Blueprint("marketplace", __name__, url_prefix="/sajilo-api")
 
 
 def notify_customer(booking_id, text_message):
-    row = get_db().execute("""SELECT u.phone_key,b.id FROM bookings b JOIN users u ON u.id=b.customer_id
+    row = get_db().execute("""SELECT b.id,b.status,b.whatsapp_phone,b.whatsapp_opt_in,b.scheduled_at,
+                                     COALESCE(b.price,c.base_price) AS price,c.name AS category_name,
+                                     u.name AS customer_name,p.name AS provider_name
+                              FROM bookings b JOIN users u ON u.id=b.customer_id
+                              JOIN categories c ON c.id=b.category_id
+                              LEFT JOIN users p ON p.id=b.provider_id
                               WHERE b.id=?""", (booking_id,)).fetchone()
-    if row:
-        whatsapp.send_update(row["phone_key"], f"Booking SJL-{row['id']:05d}: {text_message}")
+    if not row or not row["whatsapp_opt_in"] or not row["whatsapp_phone"]:
+        return
+    message = f"Booking SJL-{row['id']:05d}: {text_message}"
+    if row["status"] == "Approved":
+        from zoneinfo import ZoneInfo
+        scheduled = datetime.fromisoformat(row["scheduled_at"].replace("Z", "+00:00"))
+        local_time = scheduled.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y, %I:%M %p")
+        message = (
+            f"Namaste {row['customer_name']} ji! Aapki Sajilo booking confirm ho gayi hai. "
+            f"Booking: SJL-{row['id']:05d}. Service: {row['category_name']}. "
+            f"Provider: {row['provider_name'] or 'Sajilo team'}. "
+            f"Date/time: {local_time}. Estimated price: ₹{row['price']}. "
+            "Final price provider confirm karega. Help: +91 3552-355627."
+        )
+    whatsapp.send_update(phone_key(row["whatsapp_phone"]), message)
 
 
 @marketplace.get("/healthz")
@@ -169,6 +187,10 @@ def create_booking():
     address = text(data, "address", 5, 500)
     city = text(data, "city", 2, 100)
     contact = phone(data, "phone")
+    whatsapp_opt_in = data.get("whatsapp_opt_in", False)
+    if not isinstance(whatsapp_opt_in, bool):
+        raise APIError("Choose whether to receive WhatsApp booking updates.")
+    whatsapp_contact = phone(data, "whatsapp_phone") if whatsapp_opt_in else None
     notes = text(data, "notes", 0, 2000, "")
     lat = number(data, "latitude", -90, 90)
     lng = number(data, "longitude", -180, 180)
@@ -195,9 +217,10 @@ def create_booking():
             approved_provider(db, provider_id, category_id)
         cursor = db.execute("""
             INSERT INTO bookings
-            (customer_id,category_id,provider_id,phone,address,city,scheduled_at,latitude,longitude,notes,price)
-            VALUES (?,?,?,?,?,?,?,?,?,?,(SELECT base_price FROM categories WHERE id=?))
-        """, (g.user["id"], category_id, provider_id, contact, address, city,
+            (customer_id,category_id,provider_id,phone,whatsapp_phone,whatsapp_opt_in,address,city,scheduled_at,latitude,longitude,notes,price)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,(SELECT base_price FROM categories WHERE id=?))
+        """, (g.user["id"], category_id, provider_id, contact,
+              phone_key(whatsapp_contact) if whatsapp_contact else None, whatsapp_opt_in, address, city,
               date.isoformat().replace("+00:00", "Z"), lat, lng, notes, category_id))
         bid = cursor.lastrowid
     return jsonify(booking_record(bid)), 201

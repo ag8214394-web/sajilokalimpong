@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS bookings (
     category_id INTEGER NOT NULL REFERENCES categories(id),
     provider_id INTEGER REFERENCES users(id),
     phone TEXT NOT NULL,
+    whatsapp_phone TEXT,
+    whatsapp_opt_in BOOLEAN NOT NULL DEFAULT FALSE,
     address TEXT NOT NULL,
     city TEXT NOT NULL,
     scheduled_at TEXT NOT NULL,

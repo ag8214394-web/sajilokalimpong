@@ -253,6 +253,9 @@ def booking_data(row, keep_code=False):
     viewer = getattr(g, "user", None)
     if not viewer or viewer["role"] not in ("admin", "provider"):
         data.pop("commission_percent", None)
+    if not viewer or viewer["role"] == "provider":
+        data.pop("whatsapp_phone", None)
+        data.pop("whatsapp_opt_in", None)
     data["price_set"] = data["price"] is not None
     category_price = data.pop("category_price", None)
     if data["price"] is None:
