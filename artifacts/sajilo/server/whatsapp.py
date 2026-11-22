@@ -66,6 +66,7 @@ def send_otp(phone_digits, code):
 
 
 UPDATE_TEMPLATE = os.environ.get("WHATSAPP_UPDATE_TEMPLATE", "sajilo_booking_update")
+UPDATE_LANGUAGE = os.environ.get("WHATSAPP_UPDATE_LANGUAGE", "en")
 
 
 def send_update(phone_digits, message):
@@ -76,7 +77,7 @@ def send_update(phone_digits, message):
 
     def run():
         payload = {"messaging_product": "whatsapp", "to": phone_digits, "type": "template",
-                   "template": {"name": UPDATE_TEMPLATE, "language": {"code": "en"}, "components": [
+                   "template": {"name": UPDATE_TEMPLATE, "language": {"code": UPDATE_LANGUAGE}, "components": [
                        {"type": "body", "parameters": [{"type": "text", "text": message[:500]}]}]}}
         url = f"{_audience()}/api/v2/proxy/{GRAPH}/{os.environ['WHATSAPP_PHONE_NUMBER_ID']}/messages"
         try:
