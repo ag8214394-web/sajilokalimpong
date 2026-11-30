@@ -28,5 +28,5 @@ packages = ["postgresql"]
 [userenv.shared]
 WHATSAPP_PHONE_NUMBER_ID = "1467271863136396"
 WHATSAPP_WABA_ID = "1636744371471957"
-WHATSAPP_UPDATE_TEMPLATE = "jaspers_market_order_confirmation_v1"
+WHATSAPP_UPDATE_TEMPLATE = "Sajilokampong"
 WHATSAPP_UPDATE_LANGUAGE = "en_US"
