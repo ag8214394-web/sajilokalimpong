@@ -1,6 +1,6 @@
 import secrets
 from datetime import datetime, timezone, timedelta
-from flask import Blueprint, Response, jsonify, request, g
+from flask import Blueprint, Response, jsonify, request, g, current_app
 from .database import commission_for, get_db, categories, provider_record, BOOKING_SELECT, booking_data, booking_record
 from . import whatsapp
 from .security import APIError, body, text, phone, phone_key, integer, number, require_role, check_login_limit
@@ -19,7 +19,17 @@ def notify_customer(booking_id, text_message):
     if not row or not row["whatsapp_opt_in"] or not row["whatsapp_phone"]:
         return
     message = f"Booking SJL-{row['id']:05d}: {text_message}"
-    if row["status"] == "Approved":
+    if row["status"] == "Pending":
+        from zoneinfo import ZoneInfo
+        scheduled = datetime.fromisoformat(row["scheduled_at"].replace("Z", "+00:00"))
+        local_time = scheduled.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y, %I:%M %p")
+        message = (
+            f"Namaste {row['customer_name']} ji! Sajilo ko booking request mil gayi hai. "
+            f"Reference: SJL-{row['id']:05d}. Service: {row['category_name']}. "
+            f"Requested date/time: {local_time}. Abhi request review me hai; provider assign hone par update bhejenge. "
+            "Help: +91 3552-355627."
+        )
+    elif row["status"] == "Approved":
         from zoneinfo import ZoneInfo
         scheduled = datetime.fromisoformat(row["scheduled_at"].replace("Z", "+00:00"))
         local_time = scheduled.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y, %I:%M %p")
@@ -223,6 +233,11 @@ def create_booking():
               phone_key(whatsapp_contact) if whatsapp_contact else None, whatsapp_opt_in, address, city,
               date.isoformat().replace("+00:00", "Z"), lat, lng, notes, category_id))
         bid = cursor.lastrowid
+    if whatsapp_opt_in:
+        try:
+            notify_customer(bid, "booking request received and is waiting for Sajilo review.")
+        except Exception:
+            current_app.logger.exception("Could not queue WhatsApp booking receipt")
     return jsonify(booking_record(bid)), 201
 
 

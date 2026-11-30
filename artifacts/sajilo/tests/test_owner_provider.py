@@ -74,11 +74,19 @@ class OwnerProviderTests(unittest.TestCase):
             "phone": "9876543210", "whatsapp_phone": "+91 9123456789", "whatsapp_opt_in": True,
             "scheduled_at": "2027-01-01T12:00:00Z", "latitude": 27.0594, "longitude": 88.4692,
         }
-        response = customer.post("/sajilo-api/bookings", json=payload, headers={"X-CSRF-Token": "customer-csrf"})
+        with patch("server.marketplace.whatsapp.send_update") as send_update:
+            response = customer.post("/sajilo-api/bookings", json=payload, headers={"X-CSRF-Token": "customer-csrf"})
         self.assertEqual(response.status_code, 201)
         booking = response.json
         self.assertEqual(booking["whatsapp_phone"], "919123456789")
         self.assertTrue(booking["whatsapp_opt_in"])
+        send_update.assert_called_once()
+        recipient, receipt = send_update.call_args.args
+        self.assertEqual(recipient, "919123456789")
+        self.assertIn("booking request mil gayi hai", receipt)
+        self.assertIn("Plumbing", receipt)
+        self.assertIn("review me hai", receipt)
+        self.assertIn("SJL-", receipt)
         with patch("server.marketplace.whatsapp.send_update") as send_update:
             approved = self.client.patch(
                 f"/sajilo-api/owner/bookings/{booking['id']}",
@@ -104,9 +112,11 @@ class OwnerProviderTests(unittest.TestCase):
         payload["whatsapp_opt_in"] = False
         payload["whatsapp_phone"] = ""
         payload["scheduled_at"] = "2027-01-02T12:00:00Z"
-        no_opt_in = customer.post(
-            "/sajilo-api/bookings", json=payload, headers={"X-CSRF-Token": "customer-csrf"}
-        )
+        with patch("server.marketplace.whatsapp.send_update") as send_update:
+            no_opt_in = customer.post(
+                "/sajilo-api/bookings", json=payload, headers={"X-CSRF-Token": "customer-csrf"}
+            )
+        send_update.assert_not_called()
         self.assertEqual(no_opt_in.status_code, 201)
         self.assertFalse(no_opt_in.json["whatsapp_opt_in"])
         self.assertIsNone(no_opt_in.json["whatsapp_phone"])
