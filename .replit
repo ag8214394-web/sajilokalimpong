@@ -26,3 +26,4 @@ packages = ["postgresql"]
 [userenv]
 
 [userenv.shared]
+WHATSAPP_UPDATE_TEMPLATE = "sajilokampong"
