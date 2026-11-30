@@ -219,7 +219,7 @@ async function book() {
   <div class="field"><label for="prov">Preferred provider (optional)</label><select id="prov"></select><div id="pe"></div></div>
   <div class="row2"><div class="field"><label for="city">Location</label><input id="city" list="cities" value="${LOCATION}" required>${cityList()}</div><div class="field"><label for="phone">Contact phone</label><input id="phone" type="tel" value="${esc(S.user.mobile || "")}" required></div></div>
   <div class="field"><label for="wphone">WhatsApp number for booking updates</label><input id="wphone" type="tel" value="${esc(S.user.mobile || "")}" placeholder="98XXXXXXXX"><small class="muted">Add the number that can receive WhatsApp messages.</small></div>
-  <div class="field"><label style="display:flex;gap:10px;align-items:flex-start"><input id="waok" type="checkbox" style="width:auto;margin-top:4px"><span>Yes, send booking confirmation and status updates to this WhatsApp number.</span></label></div>
+   <div class="field"><label style="display:flex;gap:10px;align-items:flex-start"><input id="waok" type="checkbox" style="width:auto;margin-top:4px"><span>Yes, message me when this booking request is received and send later status updates.</span></label></div>
   <div class="field"><label for="addr">Address / landmark</label><input id="addr" required></div>
   <div class="field"><label for="when">Date and time</label><input id="when" type="datetime-local" min="${min}" required></div>
   <div class="field"><label for="notes">Notes (optional)</label><textarea id="notes" rows="3"></textarea></div></div>
