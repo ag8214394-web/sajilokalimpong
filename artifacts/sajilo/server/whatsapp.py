@@ -69,6 +69,25 @@ UPDATE_TEMPLATE = os.environ.get("WHATSAPP_UPDATE_TEMPLATE", "sajilo_booking_upd
 UPDATE_LANGUAGE = os.environ.get("WHATSAPP_UPDATE_LANGUAGE", "en")
 
 
+def update_config(db=None):
+    """Return the admin-selected update template, falling back to environment defaults."""
+    if db is None:
+        from .database import connect
+        with connect() as connection:
+            rows = connection.execute(
+                "SELECT key,value FROM settings WHERE key IN ('whatsapp_update_template','whatsapp_update_language')"
+            ).fetchall()
+    else:
+        rows = db.execute(
+            "SELECT key,value FROM settings WHERE key IN ('whatsapp_update_template','whatsapp_update_language')"
+        ).fetchall()
+    settings = {row["key"]: row["value"] for row in rows}
+    return {
+        "template_name": settings.get("whatsapp_update_template") or UPDATE_TEMPLATE,
+        "language": settings.get("whatsapp_update_language") or UPDATE_LANGUAGE,
+    }
+
+
 def send_update(phone_digits, message):
     """Best-effort booking status message (template with one text variable). Runs in the background."""
     if not configured() or not phone_digits:
@@ -76,11 +95,12 @@ def send_update(phone_digits, message):
     import threading
 
     def run():
-        payload = {"messaging_product": "whatsapp", "to": phone_digits, "type": "template",
-                   "template": {"name": UPDATE_TEMPLATE, "language": {"code": UPDATE_LANGUAGE}, "components": [
-                       {"type": "body", "parameters": [{"type": "text", "text": message[:500]}]}]}}
-        url = f"{_audience()}/api/v2/proxy/{GRAPH}/{os.environ['WHATSAPP_PHONE_NUMBER_ID']}/messages"
         try:
+            template = update_config()
+            payload = {"messaging_product": "whatsapp", "to": phone_digits, "type": "template",
+                       "template": {"name": template["template_name"], "language": {"code": template["language"]}, "components": [
+                           {"type": "body", "parameters": [{"type": "text", "text": message[:500]}]}]}}
+            url = f"{_audience()}/api/v2/proxy/{GRAPH}/{os.environ['WHATSAPP_PHONE_NUMBER_ID']}/messages"
             req = urllib.request.Request(url, method="POST", data=json.dumps(payload).encode(), headers={
                 "Content-Type": "application/json", "Accept": "application/json",
                 "Connector-Name": "whatsapp-business", **_identity_headers()})
