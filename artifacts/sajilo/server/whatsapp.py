@@ -69,6 +69,27 @@ UPDATE_TEMPLATE = os.environ.get("WHATSAPP_UPDATE_TEMPLATE", "sajilo_booking_upd
 UPDATE_LANGUAGE = os.environ.get("WHATSAPP_UPDATE_LANGUAGE", "en")
 
 
+def update_template_ready(template, headers):
+    """Check the auto-activation target on each send, never guess approval."""
+    template_id = os.environ.get("WHATSAPP_UPDATE_TEMPLATE_ID")
+    if not template_id or template["template_name"] != UPDATE_TEMPLATE:
+        # Keep manually configured admin templates independent of this target.
+        return True
+    url = f"{_audience()}/api/v2/proxy/{GRAPH}/{template_id}?fields=name,status,language"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=15) as response:
+        approved = json.load(response)
+    ready = (
+        approved.get("status") == "APPROVED"
+        and approved.get("name") == template["template_name"]
+        and approved.get("language") == template["language"]
+    )
+    if not ready:
+        log.warning("WhatsApp booking update skipped: selected template is not approved "
+                    "with the configured name and language (status=%s)", approved.get("status", "unknown"))
+    return ready
+
+
 def update_config(db=None):
     """Return the admin-selected update template, falling back to environment defaults."""
     if db is None:
@@ -97,13 +118,17 @@ def send_update(phone_digits, message):
     def run():
         try:
             template = update_config()
+            headers = {
+                "Content-Type": "application/json", "Accept": "application/json",
+                "Connector-Name": "whatsapp-business", **_identity_headers(),
+            }
+            if not update_template_ready(template, headers):
+                return
             payload = {"messaging_product": "whatsapp", "to": phone_digits, "type": "template",
                        "template": {"name": template["template_name"], "language": {"code": template["language"]}, "components": [
                            {"type": "body", "parameters": [{"type": "text", "text": message[:500]}]}]}}
             url = f"{_audience()}/api/v2/proxy/{GRAPH}/{os.environ['WHATSAPP_PHONE_NUMBER_ID']}/messages"
-            req = urllib.request.Request(url, method="POST", data=json.dumps(payload).encode(), headers={
-                "Content-Type": "application/json", "Accept": "application/json",
-                "Connector-Name": "whatsapp-business", **_identity_headers()})
+            req = urllib.request.Request(url, method="POST", data=json.dumps(payload).encode(), headers=headers)
             urllib.request.urlopen(req, timeout=15).close()
         except urllib.error.HTTPError as e:
             log.error("WhatsApp update rejected: %s %s", e.code, e.read()[:300])

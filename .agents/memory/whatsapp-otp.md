@@ -6,3 +6,7 @@ Sending goes through Replit's whatsapp-business connector proxy using raw HTTP (
 Do not conclude a template does not exist solely from the WABA template listing. A template shown in the user's screenshot was readable by its template ID as APPROVED even when absent from that listing.
 **Why:** listing results and direct template lookup disagreed; actual send errors also showed an exact-language mismatch (`en` versus `en_US`). Neither a phone lookup nor an approved template lookup proves delivery.
 **How to apply:** verify template ID, exact language and sender, then use a consented test send to distinguish acceptance from delivery. Do not infer the correct language from English display text. Failures must not block bookings. A template saying “confirmed” must not be used as a pending-request receipt.
+
+The owner wants the new booking-notification template activated automatically after Meta approval, without asking them again.
+**Why:** the user explicitly requested this.
+**How to apply:** retain approval-gated automatic use for booking updates; distinguish this from sending an unsolicited test or replaying historical notifications.
