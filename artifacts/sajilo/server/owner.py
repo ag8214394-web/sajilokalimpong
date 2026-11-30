@@ -1,11 +1,13 @@
 from flask import Blueprint, jsonify, request
 from werkzeug.security import generate_password_hash
 import secrets
+import re
 import time
 from datetime import date, datetime, timedelta, timezone
 from .database import commission_for, membership_fees, IntegrityError, get_db, categories, provider_record, booking_record
 from .security import APIError, body, text, number, integer, email, phone, phone_key, password, require_role
 from .marketplace import approved_provider, notify_customer
+from . import whatsapp
 
 owner = Blueprint("owner", __name__, url_prefix="/sajilo-api/owner")
 MAX_IMAGE_BYTES = 1024 * 1024
@@ -289,6 +291,28 @@ def set_membership_fees():
             db.execute("INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
                        (f"membership_{plan}_fee", str(fee)))
     return jsonify(membership_fees())
+
+
+@owner.get("/whatsapp-template")
+@require_role("admin")
+def get_whatsapp_template():
+    return jsonify(whatsapp.update_config(get_db()))
+
+
+@owner.put("/whatsapp-template")
+@require_role("admin")
+def set_whatsapp_template():
+    template_name = text(body(), "template_name", 1, 100)
+    if not re.fullmatch(r"[a-z0-9_]+", template_name):
+        raise APIError("Template name may contain lowercase letters, numbers and underscores only.")
+    db = get_db()
+    with db:
+        db.execute(
+            "INSERT INTO settings(key,value) VALUES ('whatsapp_update_template',?) "
+            "ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",
+            (template_name,),
+        )
+    return jsonify(whatsapp.update_config(db))
 
 
 @owner.post("/providers/<int:provider_id>/membership")

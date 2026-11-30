@@ -1,6 +1,7 @@
 """Regression checks using an isolated temporary database, never live records."""
 import sys
 import os
+import json
 import unittest
 import uuid
 from pathlib import Path
@@ -117,6 +118,58 @@ class OwnerProviderTests(unittest.TestCase):
             )
         self.assertEqual(approved_without_opt_in.status_code, 200)
         send_update.assert_not_called()
+
+    def test_admin_can_update_whatsapp_template_name_used_for_notifications(self):
+        from server import whatsapp
+
+        initial = self.client.get("/sajilo-api/owner/whatsapp-template")
+        self.assertEqual(initial.status_code, 200)
+        self.assertTrue(initial.json["template_name"])
+
+        saved = self.client.put(
+            "/sajilo-api/owner/whatsapp-template",
+            json={"template_name": "booking_update_v2"},
+            headers=self.headers,
+        )
+        self.assertEqual(saved.status_code, 200)
+        self.assertEqual(saved.json["template_name"], "booking_update_v2")
+        self.assertEqual(self.client.get("/sajilo-api/owner/whatsapp-template").json["template_name"],
+                         "booking_update_v2")
+        self.assertEqual(whatsapp.update_config()["template_name"], "booking_update_v2")
+
+        for invalid in ("", "Booking-Update", "template name", "template.update"):
+            response = self.client.put(
+                "/sajilo-api/owner/whatsapp-template",
+                json={"template_name": invalid},
+                headers=self.headers,
+            )
+            self.assertEqual(response.status_code, 400, invalid)
+
+        anonymous = self.app.test_client()
+        self.assertEqual(anonymous.get("/sajilo-api/owner/whatsapp-template").status_code, 401)
+        anonymous_csrf = anonymous.get("/sajilo-api/session").json["csrf"]
+        self.assertEqual(anonymous.put(
+            "/sajilo-api/owner/whatsapp-template",
+            json={"template_name": "booking_update_v3"},
+            headers={"X-CSRF-Token": anonymous_csrf},
+        ).status_code, 401)
+
+        class InlineThread:
+            def __init__(self, target, daemon=False):
+                self.target = target
+
+            def start(self):
+                self.target()
+
+        with patch.dict(os.environ, {"WHATSAPP_PHONE_NUMBER_ID": "test-phone-id"}), \
+                patch("threading.Thread", InlineThread), \
+                patch("server.whatsapp._identity_headers", return_value={}), \
+                patch("server.whatsapp._audience", return_value="https://connector.example"), \
+                patch("server.whatsapp.urllib.request.urlopen") as urlopen:
+            whatsapp.send_update("919876543210", "Booking approved.")
+        sent = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual(sent["template"]["name"], "booking_update_v2")
+        self.assertEqual(sent["template"]["language"]["code"], whatsapp.UPDATE_LANGUAGE)
 
     def test_admin_sets_booking_price_and_customer_sees_it(self):
         with database.connect() as db:
