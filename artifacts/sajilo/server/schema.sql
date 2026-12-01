@@ -97,3 +97,17 @@ CREATE TABLE IF NOT EXISTS provider_memberships (
     expires_on TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS provider_memberships_user_idx ON provider_memberships(user_id,expires_on);
+CREATE TABLE IF NOT EXISTS whatsapp_messages (
+    id TEXT PRIMARY KEY,
+    booking_reference TEXT,
+    recipient_suffix TEXT NOT NULL DEFAULT '',
+    template_name TEXT,
+    status TEXT NOT NULL,
+    status_rank INTEGER NOT NULL,
+    error_code TEXT,
+    error_message TEXT,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL,
+    source TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS whatsapp_messages_created_idx ON whatsapp_messages(created_at DESC);
