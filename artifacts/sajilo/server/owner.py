@@ -3,11 +3,13 @@ from werkzeug.security import generate_password_hash
 import secrets
 import re
 import time
+import os
 from datetime import date, datetime, timedelta, timezone
 from .database import commission_for, membership_fees, IntegrityError, get_db, categories, provider_record, booking_record
 from .security import APIError, body, text, number, integer, email, phone, phone_key, password, require_role
 from .marketplace import approved_provider, notify_customer
 from . import whatsapp
+from .whatsapp_tracking import recent_messages
 
 owner = Blueprint("owner", __name__, url_prefix="/sajilo-api/owner")
 MAX_IMAGE_BYTES = 1024 * 1024
@@ -297,6 +299,19 @@ def set_membership_fees():
 @require_role("admin")
 def get_whatsapp_template():
     return jsonify(whatsapp.update_config(get_db()))
+
+
+@owner.get("/whatsapp-delivery")
+@require_role("admin")
+def get_whatsapp_delivery():
+    db = get_db()
+    row = db.execute("SELECT value FROM settings WHERE key='whatsapp_last_webhook_at'").fetchone()
+    return jsonify(
+        webhook_credentials_configured=bool(os.environ.get("WHATSAPP_APP_SECRET")
+                                            and os.environ.get("WHATSAPP_WEBHOOK_VERIFY_TOKEN")),
+        last_status_received_at=int(row["value"]) if row else None,
+        messages=recent_messages(db),
+    )
 
 
 @owner.put("/whatsapp-template")

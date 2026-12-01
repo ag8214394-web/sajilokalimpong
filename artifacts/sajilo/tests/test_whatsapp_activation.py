@@ -30,6 +30,7 @@ class WhatsAppActivationTests(unittest.TestCase):
         }))
         self.stack.enter_context(patch.object(whatsapp, "_identity_headers", return_value={}))
         self.stack.enter_context(patch("threading.Thread", InlineThread))
+        self.stack.enter_context(patch.object(whatsapp, "record_message"))
         self.urlopen = self.stack.enter_context(patch.object(whatsapp.urllib.request, "urlopen"))
 
     def metadata(self, **changes):
@@ -41,7 +42,7 @@ class WhatsAppActivationTests(unittest.TestCase):
         self.urlopen.side_effect = [
             self.metadata(status="PENDING"),
             self.metadata(),
-            io.BytesIO(b"{}"),
+            io.BytesIO(b'{"messages":[{"id":"wamid.activation-test"}]}'),
         ]
         whatsapp.send_update("910000000000", "Test pending request.")
         self.assertEqual(self.urlopen.call_count, 1)

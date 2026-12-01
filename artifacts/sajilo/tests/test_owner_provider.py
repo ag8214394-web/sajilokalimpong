@@ -176,6 +176,7 @@ class OwnerProviderTests(unittest.TestCase):
                 patch("server.whatsapp._identity_headers", return_value={}), \
                 patch("server.whatsapp._audience", return_value="https://connector.example"), \
                 patch("server.whatsapp.urllib.request.urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.read.return_value = b'{"messages":[{"id":"wamid.admin-template-test"}]}'
             whatsapp.send_update("919876543210", "Booking approved.")
         sent = json.loads(urlopen.call_args.args[0].data)
         self.assertEqual(sent["template"]["name"], "booking_update_v2")

@@ -2,9 +2,11 @@
 import json
 import logging
 import os
+import re
 import subprocess
 import urllib.error
 import urllib.request
+from .whatsapp_tracking import record_message
 
 log = logging.getLogger("sajilo.whatsapp")
 TEMPLATE = os.environ.get("WHATSAPP_OTP_TEMPLATE", "sajilo_login_code")
@@ -116,6 +118,18 @@ def send_update(phone_digits, message):
     import threading
 
     def run():
+        template = None
+        reference_match = re.search(r"\bSJL-\d+\b", message)
+        reference = reference_match.group(0) if reference_match else None
+
+        def audit(**kwargs):
+            try:
+                record_message(recipient=phone_digits, reference=reference,
+                               template=template["template_name"] if template else None, **kwargs)
+            except Exception:
+                # An audit outage must not prevent a notification or break a booking.
+                log.exception("Could not record WhatsApp notification status")
+
         try:
             template = update_config()
             headers = {
@@ -123,15 +137,33 @@ def send_update(phone_digits, message):
                 "Connector-Name": "whatsapp-business", **_identity_headers(),
             }
             if not update_template_ready(template, headers):
+                audit(status="skipped", error_message="Template not approved with the configured name and language.")
                 return
             payload = {"messaging_product": "whatsapp", "to": phone_digits, "type": "template",
                        "template": {"name": template["template_name"], "language": {"code": template["language"]}, "components": [
                            {"type": "body", "parameters": [{"type": "text", "text": message[:500]}]}]}}
             url = f"{_audience()}/api/v2/proxy/{GRAPH}/{os.environ['WHATSAPP_PHONE_NUMBER_ID']}/messages"
             req = urllib.request.Request(url, method="POST", data=json.dumps(payload).encode(), headers=headers)
-            urllib.request.urlopen(req, timeout=15).close()
+            with urllib.request.urlopen(req, timeout=15) as response:
+                result = json.load(response)
+            messages = result.get("messages", [])
+            mid = messages[0].get("id") if messages and isinstance(messages[0], dict) else None
+            if not isinstance(mid, str) or not mid.startswith("wamid."):
+                audit(status="unknown", error_message="Meta returned no usable message ID; delivery is unknown.")
+                return
+            audit(status="accepted", message_id=mid)
         except urllib.error.HTTPError as e:
-            log.error("WhatsApp update rejected: %s %s", e.code, e.read()[:300])
+            raw = e.read()
+            try:
+                error = json.loads(raw).get("error", {})
+                details = error.get("error_data") or {}
+                reason = details.get("details") or error.get("message")
+                code = error.get("code", e.code)
+            except (ValueError, AttributeError, TypeError):
+                reason, code = "Meta rejected the request.", e.code
+            audit(status="failed", error_code=code, error_message=reason)
+            log.error("WhatsApp update rejected: HTTP %s, Meta code %s", e.code, code)
         except Exception as e:
+            audit(status="unknown", error_message="Send or approval check failed; delivery is unconfirmed. Check server logs.")
             log.error("WhatsApp update failed: %s", e)
     threading.Thread(target=run, daemon=True).start()
