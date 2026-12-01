@@ -442,6 +442,56 @@ class OwnerProviderTests(unittest.TestCase):
         with database.connect() as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM provider_profiles").fetchone()[0], 1)
 
+    def test_admin_can_delete_provider_without_bookings(self):
+        provider = self.post().json
+        with database.connect() as db:
+            db.execute(
+                "INSERT INTO provider_photos(user_id,kind,content_type,data) VALUES (?,'profile','image/png',?)",
+                (provider["id"], b"profile"),
+            )
+            db.execute(
+                "INSERT INTO provider_memberships(user_id,plan,amount,method,starts_on,expires_on) "
+                "VALUES (?,'monthly',199,'Cash','2027-01-01','2027-02-01')",
+                (provider["id"],),
+            )
+        response = self.client.delete(f"/sajilo-api/owner/providers/{provider['id']}", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        with database.connect() as db:
+            self.assertIsNone(db.execute("SELECT id FROM users WHERE id=?", (provider["id"],)).fetchone())
+            self.assertIsNone(db.execute("SELECT user_id FROM provider_profiles WHERE user_id=?", (provider["id"],)).fetchone())
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM provider_photos WHERE user_id=?", (provider["id"],)).fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM provider_memberships WHERE user_id=?", (provider["id"],)).fetchone()[0], 0)
+        self.assertEqual(self.client.delete(f"/sajilo-api/owner/providers/{provider['id']}", headers=self.headers).status_code, 404)
+        self.assertEqual(self.client.delete(f"/sajilo-api/owner/providers/{provider['id']}").status_code, 403)
+
+    def test_delete_provider_preserves_booking_history_and_blocks_active_jobs(self):
+        provider = self.post().json
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('History Customer','history@example.test','9876543211','x','customer','approved')
+            """).lastrowid
+        completed_id = self.add_booking(provider["id"], customer_id, "Completed")
+        active_id = self.add_booking(provider["id"], customer_id, "Accepted")
+        denied = self.client.delete(f"/sajilo-api/owner/providers/{provider['id']}", headers=self.headers)
+        self.assertEqual(denied.status_code, 409)
+        with database.connect() as db:
+            self.assertIsNotNone(db.execute("SELECT id FROM users WHERE id=?", (provider["id"],)).fetchone())
+            db.execute("UPDATE bookings SET status='Cancelled' WHERE id=?", (active_id,))
+
+        deleted = self.client.delete(f"/sajilo-api/owner/providers/{provider['id']}", headers=self.headers)
+        self.assertEqual(deleted.status_code, 200, deleted.json)
+        with database.connect() as db:
+            rows = db.execute(
+                "SELECT id,provider_id,provider_name_snapshot FROM bookings WHERE id IN (?,?) ORDER BY id",
+                (completed_id, active_id),
+            ).fetchall()
+        self.assertEqual([row["provider_id"] for row in rows], [None, None])
+        self.assertEqual([row["provider_name_snapshot"] for row in rows], ["Test Provider", "Test Provider"])
+        history = {row["id"]: row for row in self.client.get("/sajilo-api/bookings").json}
+        self.assertEqual(history[completed_id]["provider_name"], "Test Provider")
+        self.assertEqual(history[active_id]["provider_name"], "Test Provider")
+
     def test_validation_and_invalid_category_leave_no_accounts(self):
         for changes in [{"category_id": 99999}, {"experience": -1}, {"experience": 61},
                         {"email": "bad"}, {"mobile": "123"}, {"password": "short"},
