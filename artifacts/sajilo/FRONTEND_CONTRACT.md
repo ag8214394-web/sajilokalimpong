@@ -34,6 +34,9 @@ Endpoints:
 - POST `/owner/password` `{current_password,new_password}` → `{user,message}` (new password minimum 12 chars).
 - GET `/owner/summary` → `{total_bookings,pending_bookings,completed_bookings,pending_providers,approved_providers,total_customers}`.
 - GET `/owner/providers` → Provider[] (all statuses with email/mobile).
+- GET `/owner/whatsapp-delivery` (admin only) → `{webhook_credentials_configured:boolean,last_status_received_at:number|null,messages:Array<{id,booking_reference,recipient_suffix,template_name,status,error_code,error_message,created_at,updated_at,source}>}`. Shows recent message events in Owner Desk Settings. “Accepted” is not proof of delivery.
+- GET `/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=...&hub.challenge=...` → the challenge as plain text, only when the secure verification token matches.
+- POST `/whatsapp/webhook` → `{received:true}` only after `X-Hub-Signature-256` validates against the Meta app secret. Records sent/delivered/read/failed callbacks only for the configured WhatsApp sender and optional WABA.
 - PATCH `/owner/providers/{id}` `{status:"approved"|"rejected"}` → Provider.
 - PATCH `/owner/bookings/{id}` `{status?:"Pending"|"Approved"|"Completed"|"Cancelled",provider_id?:number|null}` → Booking. Approval REQUIRES an approved matching-category provider. Assignment only to matching category. Completed jobs cannot be edited.
 - POST `/owner/categories` `{name,description,icon,base_price}` → Category.
