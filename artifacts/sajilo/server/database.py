@@ -229,7 +229,8 @@ def provider_record(provider_id, private=False):
 
 
 BOOKING_SELECT = """
-    SELECT b.*, c.name AS category_name, c.base_price AS category_price, u.name AS customer_name, p.name AS provider_name
+    SELECT b.*, c.name AS category_name, c.base_price AS category_price, u.name AS customer_name,
+           COALESCE(p.name,b.provider_name_snapshot) AS provider_name
     FROM bookings b JOIN categories c ON c.id=b.category_id
     JOIN users u ON u.id=b.customer_id LEFT JOIN users p ON p.id=b.provider_id
 """

@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     customer_id INTEGER NOT NULL REFERENCES users(id),
     category_id INTEGER NOT NULL REFERENCES categories(id),
     provider_id INTEGER REFERENCES users(id),
+    provider_name_snapshot TEXT,
     phone TEXT NOT NULL,
     whatsapp_phone TEXT,
     whatsapp_opt_in BOOLEAN NOT NULL DEFAULT FALSE,
@@ -59,6 +60,7 @@ CREATE TABLE IF NOT EXISTS bookings (
 );
 CREATE INDEX IF NOT EXISTS bookings_customer_idx ON bookings(customer_id);
 CREATE INDEX IF NOT EXISTS bookings_provider_idx ON bookings(provider_id,status);
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS provider_name_snapshot TEXT;
 CREATE TABLE IF NOT EXISTS login_attempts (
     key TEXT NOT NULL,
     attempted_at BIGINT NOT NULL

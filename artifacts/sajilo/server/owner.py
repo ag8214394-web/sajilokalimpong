@@ -90,6 +90,39 @@ def update_provider(provider_id):
     return jsonify(provider_record(provider_id, private=True))
 
 
+@owner.delete("/providers/<int:provider_id>")
+@require_role("admin")
+def delete_provider(provider_id):
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        provider = db.execute(
+            "SELECT id FROM users WHERE id=? AND role='provider' FOR UPDATE", (provider_id,)
+        ).fetchone()
+        if not provider:
+            raise APIError("Provider not found.", 404)
+        active = db.execute(
+            "SELECT 1 FROM bookings WHERE provider_id=? AND status IN ('Approved','Accepted') LIMIT 1",
+            (provider_id,),
+        ).fetchone()
+        if active:
+            raise APIError("Reassign or cancel this provider's active bookings before deleting them.", 409)
+
+        # Keep attribution on old booking records while removing the provider account.
+        db.execute("""
+            UPDATE bookings
+            SET provider_name_snapshot=COALESCE(
+                    provider_name_snapshot,
+                    (SELECT name FROM users WHERE id=bookings.provider_id)
+                ),
+                provider_id=NULL
+            WHERE provider_id=?
+        """, (provider_id,))
+        db.execute("DELETE FROM provider_profiles WHERE user_id=?", (provider_id,))
+        db.execute("DELETE FROM users WHERE id=? AND role='provider'", (provider_id,))
+    return jsonify(message="Provider deleted. Booking history was retained.")
+
+
 @owner.post("/providers")
 @require_role("admin")
 def create_provider():
@@ -163,8 +196,15 @@ def update_booking(booking_id):
         price = row["price"]
         if "price" in data:
             price = None if data["price"] is None else number(data, "price", 0, 1000000)
-        db.execute("UPDATE bookings SET provider_id=?,status=?,price=? WHERE id=?",
-                   (provider_id, status, price, booking_id))
+        db.execute("""UPDATE bookings
+                      SET provider_id=?,
+                          provider_name_snapshot=COALESCE(
+                              (SELECT name FROM users WHERE id=?),
+                              provider_name_snapshot,
+                              (SELECT name FROM users WHERE id=bookings.provider_id)
+                          ),
+                          status=?,price=? WHERE id=?""",
+                   (provider_id, provider_id, status, price, booking_id))
         if status == "Completed":
             db.execute("UPDATE bookings SET commission_percent=? WHERE id=?", (commission_for(db, provider_id), booking_id))
     if status != row["status"]:
