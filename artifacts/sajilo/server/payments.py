@@ -239,6 +239,9 @@ def _mark_captured(payment_ref, payment):
 
         conflict = None
         if order["kind"] == "booking":
+            payer = db.execute(
+                "SELECT role,status FROM users WHERE id=?", (order["user_id"],)
+            ).fetchone()
             prior_capture = db.execute("""
                 SELECT id FROM payment_orders
                 WHERE booking_id=? AND id<>? AND status='paid' LIMIT 1
@@ -247,7 +250,9 @@ def _mark_captured(payment_ref, payment):
                 SELECT id,status,payment_status,payment_method,price
                 FROM bookings WHERE id=? FOR UPDATE
             """, (order["booking_id"],)).fetchone()
-            if prior_capture:
+            if not payer or payer["role"] != "customer" or payer["status"] != "approved":
+                conflict = "Customer account was anonymized before payment confirmation."
+            elif prior_capture:
                 conflict = "Another Razorpay order for this booking was already captured."
             elif not booking:
                 conflict = "Booking no longer exists."

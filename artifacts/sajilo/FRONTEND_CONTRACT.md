@@ -33,6 +33,9 @@ Endpoints:
 - POST `/owner/login` `{username,password}` → `{user}`. Default admin/ChangeMe123 triggers must_change_password.
 - POST `/owner/password` `{current_password,new_password}` → `{user,message}` (new password minimum 12 chars).
 - GET `/owner/summary` → `{total_bookings,pending_bookings,completed_bookings,pending_providers,approved_providers,total_customers}`.
+- GET `/owner/customers` → customer account summaries and booking counts (admin only; anonymized accounts are excluded).
+- POST `/owner/customers` `{name,mobile,email?}` → `{id,name,reset_code,expires_in_minutes,message}`. Creates an approved customer with an unusable random initial password and a one-time reset code for the admin to share privately.
+- DELETE `/owner/customers/{id}` → `{message}`. Admin only. Disables the customer's login, removes account contact data and personal details from bookings, and retains anonymized booking/payment amounts and statuses. Returns 409 until Pending, Approved or Accepted bookings and active Razorpay checkouts are resolved.
 - GET `/owner/providers` → Provider[] (all statuses with email/mobile).
 - GET `/owner/payments` → latest 100 Razorpay checkout records (admin only), including kind, booking or membership reference, rupee amount, status, and Razorpay order/payment IDs.
 - GET `/owner/whatsapp-delivery` (admin only) → `{webhook_credentials_configured:boolean,last_status_received_at:number|null,messages:Array<{id,booking_reference,recipient_suffix,template_name,status,error_code,error_message,created_at,updated_at,source}>}`. Shows recent message events in Owner Desk Settings. “Accepted” is not proof of delivery.

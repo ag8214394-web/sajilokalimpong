@@ -6,7 +6,7 @@ import time
 import os
 from datetime import date, datetime, timedelta, timezone
 from .database import commission_for, membership_fees, IntegrityError, get_db, categories, provider_record, booking_record
-from .security import APIError, body, text, number, integer, email, phone, phone_key, password, require_role
+from .security import APIError, body, text, number, integer, email, optional_email, phone, phone_key, password, require_role
 from .marketplace import approved_provider, notify_customer
 from . import whatsapp
 from .whatsapp_tracking import recent_messages
@@ -43,7 +43,7 @@ def summary():
         commission_earned=db.execute("""SELECT COALESCE(SUM(COALESCE(b.price,c.base_price)*b.commission_percent/100),0)
                                         FROM bookings b JOIN categories c ON c.id=b.category_id
                                         WHERE b.status='Completed' AND b.commission_percent IS NOT NULL""").fetchone()[0],
-        total_customers=db.execute("SELECT COUNT(*) FROM users WHERE role='customer'").fetchone()[0],
+        total_customers=db.execute("SELECT COUNT(*) FROM users WHERE role='customer' AND status='approved'").fetchone()[0],
     )
 
 
@@ -58,9 +58,102 @@ def customers():
                    AS last_address,
                (SELECT phone FROM bookings WHERE customer_id=u.id ORDER BY id DESC LIMIT 1) AS last_phone
         FROM users u LEFT JOIN bookings b ON b.customer_id=u.id
-        WHERE u.role='customer' GROUP BY u.id ORDER BY u.id DESC
+        WHERE u.role='customer' AND u.status='approved' GROUP BY u.id ORDER BY u.id DESC
     """).fetchall()
     return jsonify([dict(row) for row in rows])
+
+
+@owner.post("/customers")
+@require_role("admin")
+def create_customer():
+    data = body()
+    name = text(data, "name", 2, 100)
+    address = optional_email(data)
+    mobile = phone(data, "mobile")
+    key = phone_key(mobile)
+    reset_code = f"{secrets.randbelow(1000000):06d}"
+    db = get_db()
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            cursor = db.execute("""
+                INSERT INTO users(name,email,mobile,phone_key,password_hash,role,status)
+                VALUES (?,?,?,?,?,'customer','approved')
+            """, (name, address, mobile, key, generate_password_hash(secrets.token_urlsafe(32))))
+            user_id = cursor.lastrowid
+            db.execute("""
+                INSERT INTO password_resets(user_id,code_hash,expires_at) VALUES (?,?,?)
+                ON CONFLICT (user_id) DO UPDATE
+                SET code_hash=EXCLUDED.code_hash,expires_at=EXCLUDED.expires_at
+            """, (user_id, generate_password_hash(reset_code), int(time.time()) + 3600))
+    except IntegrityError:
+        raise APIError("A customer with this mobile number or email already exists.", 409)
+    return jsonify(
+        id=user_id,
+        name=name,
+        reset_code=reset_code,
+        expires_in_minutes=60,
+        message="Customer account created. Share the one-time reset code privately.",
+    ), 201
+
+
+@owner.delete("/customers/<int:customer_id>")
+@require_role("admin")
+def delete_customer(customer_id):
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        customer = db.execute(
+            "SELECT id FROM users WHERE id=? AND role='customer' AND status='approved' FOR UPDATE",
+            (customer_id,),
+        ).fetchone()
+        if not customer:
+            raise APIError("Customer not found.", 404)
+
+        active = db.execute("""
+            SELECT 1 FROM bookings
+            WHERE customer_id=? AND status IN ('Pending','Approved','Accepted')
+            LIMIT 1
+        """, (customer_id,)).fetchone()
+        if active:
+            raise APIError("Complete or cancel this customer's active bookings before deleting the account.", 409)
+
+        open_orders = db.execute("""
+            SELECT id,created_at FROM payment_orders
+            WHERE user_id=? AND status IN ('creating','created')
+            FOR UPDATE
+        """, (customer_id,)).fetchall()
+        now = int(time.time())
+        if any(int(order["created_at"]) > now - 900 for order in open_orders):
+            raise APIError("A Razorpay checkout is still open. Wait for it to finish or expire, then retry.", 409)
+        db.execute("""
+            UPDATE payment_orders SET status='failed'
+            WHERE user_id=? AND status IN ('creating','created') AND created_at<=?
+        """, (customer_id, now - 900))
+
+        # Preserve service/payment facts while removing account and booking identifiers.
+        db.execute("""
+            UPDATE bookings
+            SET phone='',whatsapp_phone=NULL,whatsapp_opt_in=FALSE,
+                address='Removed for privacy',city='Removed',
+                latitude=0,longitude=0,notes='',completion_code=NULL,
+                rating=NULL,feedback=NULL,feedback_at=NULL
+            WHERE customer_id=?
+        """, (customer_id,))
+        db.execute("""
+            UPDATE whatsapp_messages SET recipient_suffix=''
+            WHERE booking_reference IN (
+                SELECT 'SJL-'||LPAD(id::text,5,'0') FROM bookings WHERE customer_id=?
+            )
+        """, (customer_id,))
+        db.execute("DELETE FROM password_resets WHERE user_id=?", (customer_id,))
+        db.execute("""
+            UPDATE users
+            SET name='Deleted customer',email=NULL,mobile='',phone_key=NULL,
+                password_hash=?,status='rejected',auth_version=auth_version+1
+            WHERE id=? AND role='customer'
+        """, (generate_password_hash(secrets.token_urlsafe(32)), customer_id))
+    return jsonify(message="Customer access and identifying details removed. Booking and payment history was retained anonymously.")
 
 
 @owner.get("/payments")
