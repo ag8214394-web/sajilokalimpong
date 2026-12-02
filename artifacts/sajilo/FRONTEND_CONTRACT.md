@@ -3,14 +3,16 @@
 Implement **plain HTML, CSS and JavaScript**, served by Flask. Do not use React. Write `templates/index.html`, `static/style.css`, and `static/app.js` (split JS into focused modules if useful). The parent owns all Python/backend code. Flask serves the same index for frontend routes. Use absolute `/static/...` asset paths and `/sajilo-api` fetch paths. Use browser history with route rendering or ordinary anchor navigation. All requests use same-origin cookies.
 
 ## Pages
-- `/` — public local-service marketplace, discover categories and search by city.
-- `/services` — categories and approved providers, searchable/filterable.
-- `/book` — customer-only booking form with Leaflet draggable/clickable pin.
+- `/` — send signed-out visitors to `/login`; after sign-in, open the user's role dashboard.
+- `/services` — authenticated categories and approved providers, searchable/filterable.
+- `/book` — authenticated customer-only booking form with Leaflet draggable/clickable pin.
 - `/login`, `/signup` — customer login and registration.
 - `/dashboard` — customer's real bookings and status.
 - `/provider/login`, `/provider/register` — dedicated provider authentication/application.
 - `/provider/dashboard` — approved assigned bookings, accept/complete actions and customer map/directions.
 - `/owner-admin` — private owner login followed by booking, provider and category management. No public header/footer link to owner portal. First owner login must change password before management is available.
+
+Signed-out visitors cannot browse the marketplace or its prices, provider profiles, or photos. Login/signup, password recovery, privacy policy, and the provider application remain reachable.
 
 ## API
 All responses are JSON. Errors are `{error: "human message"}` with non-2xx status; display them. Fetch credentials same-origin. GET `/sajilo-api/session` returns `{user: null|User, csrf: string}`. Obtain it on boot. EVERY mutating request sends `X-CSRF-Token` with current token. After login/register/logout, get session again to refresh token. While an authenticated page is open, refresh its session periodically and on focus; if a same-account token is stale, refresh and retry one time without discarding the form. Keep CSRF validation enabled. Disable duplicate submission. Re-render lists after writes; authenticated dashboards refresh on focus and every 30s.
@@ -21,9 +23,10 @@ Provider: `{id, name, city, category_id, category_name, experience:number, bio, 
 Booking: `{id, reference, customer_name, phone, category_id, category_name, address, city, scheduled_at, latitude, longitude, notes, status:"Pending"|"Approved"|"Accepted"|"Completed"|"Cancelled", provider_id:null|number, provider_name:null|string, created_at}`. All customer fields are visible to admin and assigned approved provider.
 
 Endpoints:
-- GET `/categories` → Category[].
-- GET `/providers?city=&category_id=&q=` → approved Provider[].
-- GET `/locations` → string[] (`Kalimpong, West Bengal, India`); show this full Indian location in search, booking and provider registration defaults. Permit custom city input too. Searching this default also matches existing providers whose city was saved as just `Kalimpong`.
+- Authenticated GET `/categories` → Category[].
+- Public GET `/provider/application-categories` → minimal `{id,name}` choices for provider registration only; never expose prices/descriptions here.
+- Authenticated GET `/providers?city=&category_id=&q=` → approved Provider[].
+- Authenticated GET `/locations` → string[] (`Kalimpong, West Bengal, India`); show this full Indian location in search, booking and provider registration defaults. Permit custom city input too. Searching this default also matches existing providers whose city was saved as just `Kalimpong`.
 - POST `/auth/register` `{name,email,mobile,password,role:"customer"|"provider",city?,category_id?,experience?,bio?}` → `{user,message}`. Customer logged in automatically. Provider remains logged out with pending approval message; show application submitted screen.
 - POST `/auth/login` `{email,password,role:"customer"|"provider"}` → `{user}`. Pending/rejected providers receive 403 with explicit reason.
 - POST `/auth/logout` `{}` → `{message}`.

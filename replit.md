@@ -9,6 +9,7 @@ A local service marketplace with customer bookings, owner-approved providers, an
 - Primary service area: Kalimpong, West Bengal, India. Show the full Indian location in location inputs and centre the booking map on Kalimpong. Customer helpline: 9641272924.
 - Present a trustworthy local service app using real approval, tracking, pricing and support information, not fabricated reviews or guarantees.
 - Customers register with name, email, mobile, password; only authenticated customers may book.
+- Unauthenticated visitors must sign in or create an account before viewing the marketplace, service pricing, provider profiles or photos. Successful customer/provider login opens that role's dashboard.
 - Providers apply separately and may sign in only after owner approval.
 - Owner portal is `/owner-admin`, never linked from public navigation.
 - Initial owner username is `admin`; the user requested the default password `ChangeMe123`. It must be replaced at first login before any management access.
