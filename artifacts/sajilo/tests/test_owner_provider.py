@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import unittest
 import uuid
+import time
 from pathlib import Path
 from unittest.mock import patch
 from werkzeug.security import generate_password_hash
@@ -60,6 +61,187 @@ class OwnerProviderTests(unittest.TestCase):
         self.assertNotIn("password_hash", rows[0])
         anonymous = self.app.test_client()
         self.assertEqual(anonymous.get("/sajilo-api/owner/customers").status_code, 401)
+
+    def test_admin_adds_customer_with_one_time_reset_code(self):
+        response = self.client.post("/sajilo-api/owner/customers", json={
+            "name": "New Customer",
+            "email": "new-customer@example.test",
+            "mobile": "9876543220",
+        }, headers=self.headers)
+        self.assertEqual(response.status_code, 201, response.json)
+        self.assertEqual(response.json["expires_in_minutes"], 60)
+        self.assertEqual(response.json["name"], "New Customer")
+        self.assertNotIn("password", response.json)
+        self.assertRegex(response.json["reset_code"], r"^\d{6}$")
+
+        customer_client = self.app.test_client()
+        customer_csrf = customer_client.get("/sajilo-api/session").json["csrf"]
+        reset = customer_client.post("/sajilo-api/auth/reset", json={
+            "identifier": "9876543220",
+            "role": "customer",
+            "code": response.json["reset_code"],
+            "new_password": "CustomerPassword123!",
+        }, headers={"X-CSRF-Token": customer_csrf})
+        self.assertEqual(reset.status_code, 200, reset.json)
+        login = customer_client.post("/sajilo-api/auth/login", json={
+            "identifier": "9876543220",
+            "role": "customer",
+            "password": "CustomerPassword123!",
+        }, headers={"X-CSRF-Token": customer_csrf})
+        self.assertEqual(login.status_code, 200, login.json)
+
+    def test_customer_delete_anonymizes_personal_data_and_keeps_payment_history(self):
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,phone_key,password_hash,role,status)
+                VALUES ('Private Customer','private@example.test','9876543221','919876543221','x','customer','approved')
+            """).lastrowid
+        booking_id = self.add_booking(None, customer_id, "Completed")
+        with database.connect() as db:
+            db.execute("""
+                UPDATE bookings SET phone='9876543221',whatsapp_phone='919876543221',
+                    whatsapp_opt_in=TRUE,address='Private address',city='Kalimpong',
+                    latitude=27.0594,longitude=88.4692,notes='Private job details',
+                    price=325,payment_status='Paid',payment_method='Razorpay',
+                    rating=5,feedback='Private feedback',feedback_at='2027-01-01T13:00:00Z'
+                WHERE id=?
+            """, (booking_id,))
+            db.execute("""
+                INSERT INTO payment_orders
+                    (id,kind,user_id,booking_id,amount_paise,currency,razorpay_order_id,
+                     razorpay_payment_id,status,created_at,paid_at)
+                VALUES ('deletedcustomerpayment123','booking',?,?,32500,'INR',
+                        'order_deleted123','pay_deleted123','paid',100,200)
+            """, (customer_id, booking_id))
+            db.execute("""
+                INSERT INTO whatsapp_messages
+                    (id,booking_reference,recipient_suffix,status,status_rank,created_at,updated_at,source)
+                VALUES ('wamid.deleted-customer-test',?, '3221','delivered',3,100,200,'webhook')
+            """, (f"SJL-{booking_id:05d}",))
+
+        customer_session = self.app.test_client()
+        with customer_session.session_transaction() as session:
+            session.update(uid=customer_id, version=1, csrf="customer-csrf")
+        response = self.client.delete(f"/sajilo-api/owner/customers/{customer_id}", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertIn("retained anonymously", response.json["message"])
+
+        with database.connect() as db:
+            user = db.execute("SELECT name,email,mobile,phone_key,status,auth_version FROM users WHERE id=?",
+                              (customer_id,)).fetchone()
+            booking = db.execute("""
+                SELECT status,phone,whatsapp_phone,whatsapp_opt_in,address,city,latitude,longitude,
+                       notes,completion_code,rating,feedback,price,payment_status,payment_method
+                FROM bookings WHERE id=?
+            """, (booking_id,)).fetchone()
+            payment = db.execute(
+                "SELECT user_id,amount_paise,status FROM payment_orders WHERE booking_id=?", (booking_id,)
+            ).fetchone()
+            whatsapp = db.execute(
+                "SELECT recipient_suffix,status FROM whatsapp_messages WHERE booking_reference=?",
+                (f"SJL-{booking_id:05d}",),
+            ).fetchone()
+        self.assertEqual((user["name"], user["email"], user["mobile"], user["phone_key"], user["status"]),
+                         ("Deleted customer", None, "", None, "rejected"))
+        self.assertGreater(user["auth_version"], 1)
+        self.assertEqual(booking["status"], "Completed")
+        self.assertEqual((booking["phone"], booking["whatsapp_phone"], booking["whatsapp_opt_in"]),
+                         ("", None, False))
+        self.assertEqual((booking["address"], booking["city"], booking["latitude"], booking["longitude"]),
+                         ("Removed for privacy", "Removed", 0, 0))
+        self.assertEqual((booking["notes"], booking["completion_code"], booking["rating"], booking["feedback"]),
+                         ("", None, None, None))
+        self.assertEqual((booking["price"], booking["payment_status"], booking["payment_method"]),
+                         (325.0, "Paid", "Razorpay"))
+        self.assertEqual((payment["user_id"], payment["amount_paise"], payment["status"]),
+                         (customer_id, 32500, "paid"))
+        self.assertEqual((whatsapp["recipient_suffix"], whatsapp["status"]), ("", "delivered"))
+        self.assertEqual(self.client.get("/sajilo-api/owner/customers").json, [])
+        self.assertIsNone(customer_session.get("/sajilo-api/session").json["user"])
+        login_client = self.app.test_client()
+        login_csrf = login_client.get("/sajilo-api/session").json["csrf"]
+        old_login = login_client.post("/sajilo-api/auth/login", json={
+            "identifier": "private@example.test", "role": "customer", "password": "old-password",
+        }, headers={"X-CSRF-Token": login_csrf})
+        self.assertEqual(old_login.status_code, 401)
+
+    def test_customer_deletion_blocks_active_bookings_and_open_checkout(self):
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,phone_key,password_hash,role,status)
+                VALUES ('Busy Customer','busy@example.test','9876543222','919876543222','x','customer','approved')
+            """).lastrowid
+        booking_id = self.add_booking(None, customer_id, "Pending")
+        active = self.client.delete(f"/sajilo-api/owner/customers/{customer_id}", headers=self.headers)
+        self.assertEqual(active.status_code, 409)
+        with database.connect() as db:
+            self.assertEqual(db.execute("SELECT status FROM users WHERE id=?", (customer_id,)).fetchone()[0],
+                             "approved")
+            db.execute("UPDATE bookings SET status='Cancelled' WHERE id=?", (booking_id,))
+            db.execute("""
+                INSERT INTO payment_orders
+                    (id,kind,user_id,booking_id,amount_paise,currency,razorpay_order_id,status,created_at)
+                VALUES ('opencheckout123456789012','booking',?,?,10000,'INR','order_open123','created',?)
+            """, (customer_id, booking_id, int(time.time())))
+        checkout = self.client.delete(f"/sajilo-api/owner/customers/{customer_id}", headers=self.headers)
+        self.assertEqual(checkout.status_code, 409)
+        self.assertEqual(self.client.get("/sajilo-api/owner/customers").json[0]["id"], customer_id)
+
+    def test_late_capture_after_customer_anonymization_is_flagged_for_review(self):
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,phone_key,password_hash,role,status)
+                VALUES ('Late Payer','late@example.test','9876543223','919876543223','x','customer','approved')
+            """).lastrowid
+        booking_id = self.add_booking(None, customer_id, "Completed")
+        with database.connect() as db:
+            db.execute("UPDATE bookings SET price=150,status='Completed' WHERE id=?", (booking_id,))
+            db.execute("""
+                INSERT INTO payment_orders
+                    (id,kind,user_id,booking_id,amount_paise,currency,razorpay_order_id,status,created_at)
+                VALUES ('latecapture12345678901234','booking',?,?,15000,'INR','order_late123','failed',100)
+            """, (customer_id, booking_id))
+        deleted = self.client.delete(f"/sajilo-api/owner/customers/{customer_id}", headers=self.headers)
+        self.assertEqual(deleted.status_code, 200, deleted.json)
+
+        event = {
+            "event": "payment.captured",
+            "payload": {"payment": {"entity": {
+                "id": "pay_late123", "order_id": "order_late123", "amount": 15000,
+                "currency": "INR", "status": "captured",
+            }}},
+        }
+        raw = json.dumps(event, separators=(",", ":")).encode()
+        webhook_secret = "test-customer-delete-webhook-secret"
+        signature = hmac.new(webhook_secret.encode(), raw, hashlib.sha256).hexdigest()
+        with patch.dict(os.environ, {"RAZORPAY_WEBHOOK_SECRET": webhook_secret}):
+            response = self.app.test_client().post(
+                "/sajilo-api/payments/webhook", data=raw, content_type="application/json",
+                headers={"X-Razorpay-Signature": signature},
+            )
+        self.assertEqual(response.status_code, 200, response.json)
+        with database.connect() as db:
+            booking = db.execute("SELECT payment_status FROM bookings WHERE id=?", (booking_id,)).fetchone()
+            order = db.execute(
+                "SELECT status,razorpay_payment_id FROM payment_orders WHERE booking_id=?", (booking_id,)
+            ).fetchone()
+        self.assertEqual(booking["payment_status"], "Unpaid")
+        self.assertEqual((order["status"], order["razorpay_payment_id"]), ("paid_conflict", "pay_late123"))
+
+    def test_only_admin_can_add_or_delete_customers(self):
+        anonymous = self.app.test_client()
+        csrf = anonymous.get("/sajilo-api/session").json["csrf"]
+        headers = {"X-CSRF-Token": csrf}
+        self.assertEqual(anonymous.post("/sajilo-api/owner/customers", json={}, headers=headers).status_code, 401)
+        self.assertEqual(anonymous.delete("/sajilo-api/owner/customers/1", headers=headers).status_code, 401)
+        provider = self.post().json
+        provider_client = self.app.test_client()
+        with provider_client.session_transaction() as session:
+            session.update(uid=provider["id"], version=1, csrf="provider-csrf")
+        self.assertEqual(provider_client.post("/sajilo-api/owner/customers", json={},
+                                              headers={"X-CSRF-Token": "provider-csrf"}).status_code, 403)
+        self.assertEqual(provider_client.delete("/sajilo-api/owner/customers/1",
+                                                headers={"X-CSRF-Token": "provider-csrf"}).status_code, 403)
 
     def test_booking_whatsapp_opt_in_sends_confirmation_to_booking_number(self):
         provider = self.post().json
