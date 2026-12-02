@@ -186,6 +186,11 @@ def create_booking_order(booking_id):
             raise APIError("Online payment is available after Sajilo approves the booking.", 409)
         if booking["price"] is None:
             raise APIError("Sajilo must set the final booking price before payment.", 409)
+        if Decimal(str(booking["price"])) < 1:
+            raise APIError(
+                "This booking has a ₹0 price, so no online payment is due. Contact Sajilo if the amount is incorrect.",
+                409,
+            )
         amount = _amount_paise(booking["price"])
     return jsonify(_reserve_order("booking", amount, booking_id=booking_id))
 
