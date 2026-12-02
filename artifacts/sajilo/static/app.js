@@ -13,18 +13,48 @@ const inr = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency:
 const fmt = (d) => new Date(d).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 let refresher = null, maps = [], busy = false;
 
-async function api(path, opts = {}) {
+async function api(path, opts = {}, csrfRetried = false) {
   const o = { credentials: "same-origin", method: opts.method || "GET", headers: {} };
   if (o.method !== "GET") {
-    o.headers["Content-Type"] = "application/json";
+    o.headers["Content-Type"] = opts.contentType || "application/json";
     o.headers["X-CSRF-Token"] = S.csrf;
-    o.body = JSON.stringify(opts.body || {});
+    o.body = opts.rawBody !== undefined ? opts.rawBody : JSON.stringify(opts.body || {});
   }
   let r;
   try { r = await fetch(API + path, o); } catch { throw new Error("Network problem. Check your connection and try again."); }
   let j = {};
   try { j = await r.json(); } catch {}
-  if (!r.ok) throw new Error(j.error || "Something went wrong (" + r.status + ").");
+  if (!r.ok) {
+    if (r.status === 403 && j.error === "Your session expired. Refresh the page and try again." && o.method !== "GET") {
+      if (csrfRetried) throw new Error("Your changes are still on this page, but the security token could not be refreshed. Please sign in again.");
+      const previous = S.user ? { id: S.user.id, role: S.user.role } : null;
+      let refreshed;
+      try { refreshed = await api("/session", {}, true); }
+      catch { throw new Error("Could not refresh your sign-in. Check your connection and try again; your form is still open."); }
+      S.csrf = refreshed.csrf;
+      const sameAccount = previous
+        ? refreshed.user && refreshed.user.id === previous.id && refreshed.user.role === previous.role
+        : !refreshed.user;
+      if (sameAccount) {
+        S.user = refreshed.user;
+        renderNav();
+        return api(path, opts, true);
+      }
+      S.user = refreshed.user;
+      renderNav();
+      if (refreshed.user) await route();
+      throw new Error(refreshed.user
+        ? "The signed-in account changed in another tab. Review the page before saving again."
+        : "Your login expired. Sign in again; this page will keep your unsaved form open.");
+    }
+    if (r.status === 401 && S.user) {
+      S.user = null;
+      refresher = null;
+      renderNav();
+      throw new Error("Your login expired. Sign in again; this page will keep your unsaved form open.");
+    }
+    throw new Error(j.error || "Something went wrong (" + r.status + ").");
+  }
   return j;
 }
 let razorpayScriptPromise;
@@ -83,6 +113,32 @@ async function startRazorpayPayment(orderPath, orderBody, afterPaid) {
   checkout.open();
 }
 async function loadSession() { const j = await api("/session"); S.user = j.user; S.csrf = j.csrf; renderNav(); }
+let sessionRefreshing = false;
+async function refreshSession() {
+  if (!S.user || sessionRefreshing || document.hidden) return;
+  sessionRefreshing = true;
+  try {
+    const previous = { id: S.user.id, role: S.user.role };
+    const fresh = await api("/session");
+    S.csrf = fresh.csrf;
+    if (fresh.user && fresh.user.id === previous.id && fresh.user.role === previous.role) {
+      S.user = fresh.user;
+      return;
+    }
+    if (!fresh.user) {
+      // Keep the current page and its edits visible; the next write will explain that sign-in is needed.
+      return;
+    }
+    S.user = fresh.user;
+    renderNav();
+    refresher = null;
+    await route();
+  } catch {
+    // Temporary network failures should not interrupt an edit in progress.
+  } finally {
+    sessionRefreshing = false;
+  }
+}
 function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 3500); }
 function icons_() { if (window.lucide) lucide.createIcons(); }
 function show(html) { killMaps(); app.innerHTML = html; icons_(); }
@@ -328,16 +384,16 @@ const shrinkImg = (file, max) => new Promise((resolve, reject) => {
   img.src = url;
 });
 async function putPhoto(kind, file) {
-  const blob = await shrinkImg(file, kind === "profile" ? 480 : 900); let r;
-  try { r = await fetch(API + "/provider/photos/" + kind, { method: "PUT", credentials: "same-origin", headers: { "X-CSRF-Token": S.csrf, "Content-Type": blob.type }, body: blob }); } catch { throw new Error("Network problem. Check your connection and try again."); }
-  if (!r.ok) { let j = {}; try { j = await r.json(); } catch {} throw new Error(j.error || "Upload failed (" + r.status + ")."); }
+  const blob = await shrinkImg(file, kind === "profile" ? 480 : 900);
+  await api("/provider/photos/" + kind, { method: "PUT", rawBody: blob, contentType: blob.type });
 }
 const photoUrl = (id) => API + "/photos/" + id;
 const stars = (n) => "★".repeat(n) + "☆".repeat(5 - n);
 const reviewView = (b) => b.rating ? `<div class="muted">Feedback: <strong aria-label="${b.rating} out of 5">${stars(b.rating)}</strong>${b.feedback ? " &ldquo;" + esc(b.feedback) + "&rdquo;" : ""}</div>` : "";
 function poll(fn) { refresher = fn; }
 setInterval(() => refresher && !document.hidden && refresher(), 3e4);
-window.addEventListener("focus", () => refresher && refresher());
+setInterval(() => refreshSession(), 5 * 60 * 1000);
+window.addEventListener("focus", () => { refreshSession().finally(() => refresher && refresher()); });
 
 const custExtra = (b) => {
   const cancelBtn = ["Pending", "Approved", "Accepted"].includes(b.status) ? `<div class="actions" style="margin-top:10px"><button class="btn danger sm" data-cancel="${b.id}">Cancel booking</button></div>` : "";
@@ -594,7 +650,7 @@ async function owner() {
       img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Choose a valid PNG, JPEG or WebP image.")); };
       img.src = url;
     });
-    app.querySelectorAll("[data-img]").forEach((inp) => inp.onchange = () => { const f = inp.files[0]; if (!f) return; act(async () => { const blob = await shrink(f); let r; try { r = await fetch(API + "/owner/categories/" + inp.dataset.img + "/image", { method: "PUT", credentials: "same-origin", headers: { "X-CSRF-Token": S.csrf, "Content-Type": blob.type }, body: blob }); } catch { throw new Error("Network problem. Check your connection and try again."); } if (!r.ok) { let j = {}; try { j = await r.json(); } catch {} throw new Error(j.error || "Upload failed (" + r.status + ")."); } }, "Category image saved."); });
+    app.querySelectorAll("[data-img]").forEach((inp) => inp.onchange = () => { const f = inp.files[0]; if (!f) return; act(async () => { const blob = await shrink(f); await api("/owner/categories/" + inp.dataset.img + "/image", { method: "PUT", rawBody: blob, contentType: blob.type }); }, "Category image saved."); });
     app.querySelectorAll("[data-imgdel]").forEach((b) => b.onclick = () => act(() => api("/owner/categories/" + b.dataset.imgdel + "/image", { method: "DELETE" }), "Image removed."));
     app.querySelectorAll("[data-cf]").forEach((f) => f.onsubmit = (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(f)); d.base_price = Number(d.base_price); const id = f.dataset.cf; act(() => api("/owner/categories" + (id ? "/" + id : ""), { method: id ? "PATCH" : "POST", body: d }), id ? "Category saved." : "Category added."); });
     app.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => { const c = S.categories.find((x) => String(x.id) === b.dataset.edit); b.closest(".card").outerHTML = catForm(c); icons_(); const f = $(`[data-cf="${c.id}"]`); $("input", f).focus(); $("[data-cancel]", f).onclick = draw; f.onsubmit = (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(f)); d.base_price = Number(d.base_price); act(() => api("/owner/categories/" + c.id, { method: "PATCH", body: d }), "Category saved."); }; });
