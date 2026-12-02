@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     feedback TEXT,
     feedback_at TEXT,
     payment_status TEXT NOT NULL DEFAULT 'Unpaid' CHECK(payment_status IN ('Unpaid','Paid')),
-    payment_method TEXT CHECK(payment_method IN ('Cash','UPI','Other')),
+    payment_method TEXT CHECK(payment_method IN ('Cash','UPI','Other','Razorpay')),
     paid_at TEXT,
     commission_percent DOUBLE PRECISION,
     status TEXT NOT NULL DEFAULT 'Pending'
@@ -99,6 +99,39 @@ CREATE TABLE IF NOT EXISTS provider_memberships (
     expires_on TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS provider_memberships_user_idx ON provider_memberships(user_id,expires_on);
+ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_payment_method_check;
+ALTER TABLE bookings ADD CONSTRAINT bookings_payment_method_check
+    CHECK(payment_method IS NULL OR payment_method IN ('Cash','UPI','Other','Razorpay'));
+ALTER TABLE provider_memberships DROP CONSTRAINT IF EXISTS provider_memberships_method_check;
+ALTER TABLE provider_memberships ADD CONSTRAINT provider_memberships_method_check
+    CHECK(method IN ('Cash','UPI','Other','Razorpay'));
+CREATE TABLE IF NOT EXISTS payment_orders (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK(kind IN ('booking','membership')),
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    booking_id INTEGER REFERENCES bookings(id) ON DELETE SET NULL,
+    provider_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    membership_plan TEXT CHECK(membership_plan IS NULL OR membership_plan IN ('monthly','annual')),
+    amount_paise BIGINT NOT NULL CHECK(amount_paise >= 100),
+    currency TEXT NOT NULL DEFAULT 'INR' CHECK(currency='INR'),
+    razorpay_order_id TEXT UNIQUE,
+    razorpay_payment_id TEXT UNIQUE,
+    status TEXT NOT NULL CHECK(status IN ('creating','created','paid','paid_conflict','failed')),
+    created_at BIGINT NOT NULL,
+    paid_at BIGINT,
+    CHECK (
+        (kind='booking' AND booking_id IS NOT NULL AND membership_plan IS NULL) OR
+        (kind='membership' AND provider_id IS NOT NULL AND membership_plan IS NOT NULL)
+    )
+);
+CREATE INDEX IF NOT EXISTS payment_orders_created_idx ON payment_orders(created_at DESC);
+CREATE INDEX IF NOT EXISTS payment_orders_booking_idx ON payment_orders(booking_id,status);
+CREATE INDEX IF NOT EXISTS payment_orders_provider_idx ON payment_orders(provider_id,status);
+CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_open_booking_idx
+    ON payment_orders(booking_id) WHERE kind='booking' AND status IN ('creating','created');
+CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_open_membership_idx
+    ON payment_orders(provider_id,membership_plan)
+    WHERE kind='membership' AND status IN ('creating','created');
 CREATE TABLE IF NOT EXISTS whatsapp_messages (
     id TEXT PRIMARY KEY,
     booking_reference TEXT,

@@ -27,6 +27,61 @@ async function api(path, opts = {}) {
   if (!r.ok) throw new Error(j.error || "Something went wrong (" + r.status + ").");
   return j;
 }
+let razorpayScriptPromise;
+function loadRazorpayCheckout() {
+  if (window.Razorpay) return Promise.resolve();
+  if (!razorpayScriptPromise) razorpayScriptPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.onload = () => resolve();
+    script.onerror = () => { razorpayScriptPromise = null; reject(new Error("Razorpay checkout could not load. Check your connection and try again.")); };
+    document.head.appendChild(script);
+  });
+  return razorpayScriptPromise;
+}
+async function startRazorpayPayment(orderPath, orderBody, afterPaid) {
+  if (busy) return;
+  busy = true;
+  let order;
+  try {
+    order = await api(orderPath, { method: "POST", body: orderBody });
+    await loadRazorpayCheckout();
+  } catch (error) {
+    toast(error.message);
+    busy = false;
+    return;
+  }
+  busy = false;
+  const checkout = new window.Razorpay({
+    key: order.key_id,
+    amount: order.amount,
+    currency: order.currency,
+    name: "Sajilo",
+    description: order.description,
+    order_id: order.order_id,
+    prefill: order.prefill,
+    theme: { color: "#a11f3a" },
+    handler: async (response) => {
+      if (busy) return;
+      busy = true;
+      try {
+        const verified = await api("/payments/verify", {
+          method: "POST",
+          body: { payment_ref: order.payment_ref, ...response },
+        });
+        if (verified.status !== "paid") throw new Error(verified.message || "Payment needs Sajilo owner review.");
+        toast("Payment confirmed.");
+        await afterPaid();
+      } catch (error) {
+        toast(error.message);
+      } finally {
+        busy = false;
+      }
+    },
+  });
+  checkout.on("payment.failed", () => toast("Payment failed. You can try again."));
+  checkout.open();
+}
 async function loadSession() { const j = await api("/session"); S.user = j.user; S.csrf = j.csrf; renderNav(); }
 function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 3500); }
 function icons_() { if (window.lucide) lucide.createIcons(); }
@@ -286,11 +341,13 @@ window.addEventListener("focus", () => refresher && refresher());
 
 const custExtra = (b) => {
   const cancelBtn = ["Pending", "Approved", "Accepted"].includes(b.status) ? `<div class="actions" style="margin-top:10px"><button class="btn danger sm" data-cancel="${b.id}">Cancel booking</button></div>` : "";
-  if (b.completion_code && ["Approved", "Accepted"].includes(b.status)) return `<div class="note" style="margin-top:10px">Completion code: <strong style="font-size:1.4rem;letter-spacing:.2em">${esc(b.completion_code)}</strong><br><small>Give this code to your provider only after the work is finished. The job is marked complete when they enter it.</small></div>` + cancelBtn;
-  if (cancelBtn) return cancelBtn;
-  if (b.status !== "Completed") return "";
-  if (b.rating) return reviewView(b);
-  return `<form class="fb-form" data-fb="${b.id}" style="margin-top:10px"><div class="field"><label for="r${b.id}">How was the work?</label><select id="r${b.id}" name="rating" required><option value="">Choose a rating</option>${[5, 4, 3, 2, 1].map((n) => `<option value="${n}">${stars(n)} (${n})</option>`).join("")}</select></div><div class="field"><label for="f${b.id}">Comments (optional)</label><textarea id="f${b.id}" name="feedback" rows="2" maxlength="1000"></textarea></div><button class="btn sm">Send feedback</button></form>`;
+  const payment = b.payment_status !== "Paid" && b.price_set && ["Approved", "Accepted", "Completed"].includes(b.status)
+    ? `<div class="actions" style="margin-top:10px"><button class="btn gold sm" data-pay-booking="${b.id}">Pay ${inr(b.price)} online</button></div>` : "";
+  if (b.completion_code && ["Approved", "Accepted"].includes(b.status)) return payment + `<div class="note" style="margin-top:10px">Completion code: <strong style="font-size:1.4rem;letter-spacing:.2em">${esc(b.completion_code)}</strong><br><small>Give this code to your provider only after the work is finished. The job is marked complete when they enter it.</small></div>` + cancelBtn;
+  if (cancelBtn) return payment + cancelBtn;
+  if (b.status !== "Completed") return payment;
+  if (b.rating) return payment + reviewView(b);
+  return payment + `<form class="fb-form" data-fb="${b.id}" style="margin-top:10px"><div class="field"><label for="r${b.id}">How was the work?</label><select id="r${b.id}" name="rating" required><option value="">Choose a rating</option>${[5, 4, 3, 2, 1].map((n) => `<option value="${n}">${stars(n)} (${n})</option>`).join("")}</select></div><div class="field"><label for="f${b.id}">Comments (optional)</label><textarea id="f${b.id}" name="feedback" rows="2" maxlength="1000"></textarea></div><button class="btn sm">Send feedback</button></form>`;
 };
 async function dashboard() {
   if (!S.user || S.user.role !== "customer") return go("/login");
@@ -300,6 +357,9 @@ async function dashboard() {
     const s = JSON.stringify(list); if (s === sig) return; if (!first && document.querySelector(".fb-form:focus-within")) return; sig = s;
     show(`<div class="wrap page-head"><div class="bk-top"><div><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Hello, ${esc(S.user.name.split(" ")[0])}</h1><p class="muted">Your bookings, kept fresh automatically.</p></div><a class="btn" href="/book" data-link><i data-lucide="plus"></i> New booking</a></div>
     <div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b)}<div class="muted">${b.provider_name ? "Provider: <strong>" + esc(b.provider_name) + "</strong>" : "Awaiting provider match"}</div>${custExtra(b)}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="calendar-plus"></i></div><h2>No bookings yet</h2><p>Book your first job and track it here from request to completion.</p><a class="btn" href="/book" data-link>Book a job</a></div>`}</div></div>`);
+    app.querySelectorAll("[data-pay-booking]").forEach((button) => button.onclick = () => {
+      startRazorpayPayment("/payments/bookings/" + button.dataset.payBooking + "/order", {}, async () => { sig = ""; await draw(false); });
+    });
     app.querySelectorAll("[data-cancel]").forEach((bt) => bt.onclick = async () => { if (busy || !confirm("Cancel this booking?")) return; busy = true; try { await api("/bookings/" + bt.dataset.cancel + "/cancel", { method: "POST" }); toast("Booking cancelled."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
     app.querySelectorAll("[data-fb]").forEach((f) => f.onsubmit = async (e) => { e.preventDefault(); if (busy) return; const d = Object.fromEntries(new FormData(f)); busy = true; try { await api("/bookings/" + f.dataset.fb + "/feedback", { method: "POST", body: { rating: Number(d.rating), feedback: d.feedback.trim() } }); toast("Thank you for your feedback."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
   };
@@ -316,7 +376,8 @@ async function providerDash() {
     ${(() => { const done = list.filter((b) => b.status === "Completed" && b.price != null), gross = done.reduce((t, b) => t + Number(b.price), 0), fee = done.reduce((t, b) => t + Number(b.price) * Number(b.commission_percent || 0) / 100, 0); return `<section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">Earnings</h2><p style="margin:0">Completed work ${inr(gross)} &minus; Sajilo commission ${inr(fee)} = <strong>${inr(gross - fee)}</strong></p><p class="muted" style="margin:6px 0 0">Your commission rate on new jobs: ${Number(me.commission_percent)}%.</p></section>`; })()}
     <section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">Membership</h2>
     <p style="margin:0 0 8px">${me.membership_active ? `<span class="badge s-Completed">Active</span> ${esc(me.membership_plan)} plan, valid till <strong>${esc(me.membership_expires)}</strong>.` : me.membership_expires ? `<span class="badge s-Cancelled">Expired</span> Your membership ended on <strong>${esc(me.membership_expires)}</strong>.` : "You are not a member yet."}</p>
-    ${fees.monthly || fees.annual ? `<p class="muted" style="margin:0 0 10px">Plans: ${[fees.monthly ? `Monthly ${inr(fees.monthly)}` : "", fees.annual ? `Annual ${inr(fees.annual)}` : ""].filter(Boolean).join(" &middot; ")}. Pay Sajilo by cash or UPI and the team will activate it.</p>
+    ${fees.monthly || fees.annual ? `<p class="muted" style="margin:0 0 10px">Plans: ${[fees.monthly ? `Monthly ${inr(fees.monthly)}` : "", fees.annual ? `Annual ${inr(fees.annual)}` : ""].filter(Boolean).join(" &middot; ")}. Pay securely online or contact Sajilo for cash/UPI.</p>
+    <div class="actions">${fees.monthly ? `<button class="btn alt sm" data-pay-membership="monthly">Pay monthly online</button>` : ""}${fees.annual ? `<button class="btn alt sm" data-pay-membership="annual">Pay annual online</button>` : ""}</div>
     <a class="btn alt sm" target="_blank" rel="noopener" href="https://wa.me/917407100175?text=${encodeURIComponent("Hello Sajilo, I want to take the provider membership. Name: " + S.user.name)}"><i data-lucide="message-circle"></i> Ask on WhatsApp</a>` : `<p class="muted" style="margin:0">Membership plans will be announced soon.</p>`}</section>
     <section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">My photos</h2><p class="muted" style="margin:0 0 12px">Customers see your profile photo and up to 6 photos of your work on the Services page.</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">${me.profile_photo ? `<img src="${photoUrl(me.profile_photo)}" alt="Your profile photo" width="72" height="72" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : ""}<label class="btn alt sm" style="cursor:pointer"><i data-lucide="user-round"></i> ${me.profile_photo ? "Change" : "Add"} profile photo<input type="file" accept="image/png,image/jpeg,image/webp" data-ph="profile" hidden></label>
@@ -325,6 +386,9 @@ async function providerDash() {
   <div class="actions"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${b.latitude},${b.longitude}&travelmode=driving"><i data-lucide="navigation"></i> Get directions</a><a class="btn alt sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}"><i data-lucide="map"></i> Full map</a>
   ${b.status === "Approved" ? `<button class="btn gold sm" data-st="Accepted" data-id="${b.id}">Accept job</button>` : ""}${["Approved", "Accepted"].includes(b.status) ? `<button class="btn danger sm" data-st="Cancelled" data-id="${b.id}">Cancel job</button>` : ""}${b.status === "Accepted" ? (b.code_issued ? `<label class="sr" for="c${b.id}" style="position:absolute;left:-999px">Customer completion code</label><input class="code-in" id="c${b.id}" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="Customer code" autocomplete="off" style="width:140px"><button class="btn gold sm" data-st="Completed" data-id="${b.id}">Mark completed</button>` : `<small class="muted">Completion code not issued yet. Ask Sajilo admin.</small>`) : ""}</div>${reviewView(b)}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="briefcase"></i></div><h2>No assigned jobs</h2><p>Jobs assigned by the Sajilo admin appear here. Accept or cancel a booking, then mark accepted jobs complete.</p></div>`}</div></div>`);
     list.forEach((b) => { const el = $("#m" + b.id); if (!el) return; const m = L.map(el, { scrollWheelZoom: false }).setView([b.latitude, b.longitude], 15); L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(m); L.marker([b.latitude, b.longitude]).addTo(m); maps.push(m); });
+    app.querySelectorAll("[data-pay-membership]").forEach((button) => button.onclick = () => {
+      startRazorpayPayment("/payments/membership/order", { plan: button.dataset.payMembership }, async () => { sig = ""; await draw(false); });
+    });
     app.querySelectorAll("[data-ph]").forEach((inp) => inp.onchange = async () => { const f = inp.files[0]; if (!f || busy) return; busy = true; try { await putPhoto(inp.dataset.ph, f); toast("Photo saved."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
     app.querySelectorAll("[data-phdel]").forEach((bt) => bt.onclick = async () => { if (busy || !confirm("Remove this photo?")) return; busy = true; try { await api("/provider/photos/" + bt.dataset.phdel, { method: "DELETE" }); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
     app.querySelectorAll("[data-st]").forEach((bt) => bt.onclick = async () => {
@@ -359,10 +423,10 @@ async function owner() {
     };
     return;
   }
-  let tab = owner.tab || "bookings", sum, bks, pvs, cus, fees, comm, waTemplate, waDelivery, dirty = false, bindRows = () => {}, bindCodes = () => {}, bindPay = () => {}; await ensureRef();
+  let tab = owner.tab || "bookings", sum, bks, pvs, cus, onlinePayments, fees, comm, waTemplate, waDelivery, dirty = false, bindRows = () => {}, bindCodes = () => {}, bindPay = () => {}; await ensureRef();
   app.oninput = (e) => { if (e.target.closest("[data-cf],#whatsappTemplateForm") || /^b[sp]\d+$/.test(e.target.id)) dirty = true; };
   app.onchange = app.oninput;
-  const fetchAll = async () => { [sum, bks, pvs, cus, S.categories, fees, comm, waTemplate, waDelivery] = await Promise.all([api("/owner/summary"), api("/bookings"), api("/owner/providers"), api("/owner/customers"), api("/categories"), api("/owner/membership-fees"), api("/owner/commission"), api("/owner/whatsapp-template"), api("/owner/whatsapp-delivery")]); };
+  const fetchAll = async () => { [sum, bks, pvs, cus, onlinePayments, S.categories, fees, comm, waTemplate, waDelivery] = await Promise.all([api("/owner/summary"), api("/bookings"), api("/owner/providers"), api("/owner/customers"), api("/owner/payments"), api("/categories"), api("/owner/membership-fees"), api("/owner/commission"), api("/owner/whatsapp-template"), api("/owner/whatsapp-delivery")]); };
   const ST = ["Pending", "Approved", "Completed", "Cancelled"];
   const bkRow = (b) => {
     const elig = pvs.filter((p) => p.status === "approved" && p.category_id === b.category_id), locked = b.status === "Completed";
@@ -383,8 +447,9 @@ async function owner() {
     $("#tb").innerHTML = rows.map(bkRow).join(""); $("#tbe").innerHTML = rows.length ? "" : `<p class="muted" style="padding:12px">No bookings match these filters.</p>`;
     bindRows(); bindCodes(); bindPay();
   };
-  const feeForm = () => `<form class="card" id="feeForm"><h3>Membership fees (&#8377;)</h3><div class="field"><label>Monthly fee<input name="monthly" type="number" min="1" step="1" value="${fees.monthly ?? ""}"></label></div><div class="field"><label>Annual fee<input name="annual" type="number" min="1" step="1" value="${fees.annual ?? ""}"></label></div><p class="muted">Leave blank to hide a plan. Providers pay by cash or UPI, then you activate the plan below.</p><button class="btn sm" type="submit">Save fees</button></form><form class="card" id="commForm"><h3>Sajilo commission (%)</h3><div class="field"><label>Default commission on completed jobs<input name="percent" type="number" min="0" max="100" step="0.1" value="${comm.percent}" required></label></div><p class="muted">Applies to jobs completed from now on. Jobs already completed keep their old rate. You can set a different rate for a single provider below.</p><button class="btn sm" type="submit">Save commission</button></form>`;
+  const feeForm = () => `<form class="card" id="feeForm"><h3>Membership fees (&#8377;)</h3><div class="field"><label>Monthly fee<input name="monthly" type="number" min="1" step="1" value="${fees.monthly ?? ""}"></label></div><div class="field"><label>Annual fee<input name="annual" type="number" min="1" step="1" value="${fees.annual ?? ""}"></label></div><p class="muted">Leave blank to hide a plan. Providers can pay online or by cash/UPI; record offline payments using the controls below.</p><button class="btn sm" type="submit">Save fees</button></form><form class="card" id="commForm"><h3>Sajilo commission (%)</h3><div class="field"><label>Default commission on completed jobs<input name="percent" type="number" min="0" max="100" step="0.1" value="${comm.percent}" required></label></div><p class="muted">Applies to jobs completed from now on. Jobs already completed keep their old rate. You can set a different rate for a single provider below.</p><button class="btn sm" type="submit">Save commission</button></form>`;
   const settingsView = () => `<form class="card" id="whatsappTemplateForm"><h2 style="font-size:1.5rem">WhatsApp booking template</h2><p class="muted">Enter the exact approved template name from Meta. The template must already exist in the WhatsApp Business Account connected to Sajilo.</p><div class="field"><label for="whatsapp-template-name">Template name</label><input id="whatsapp-template-name" name="template_name" value="${esc(waTemplate.template_name)}" minlength="1" maxlength="100" pattern="[a-z0-9_]+" autocomplete="off" required><small class="muted">Language: ${esc(waTemplate.language)}. Save the same language in Meta for this template.</small></div><button class="btn sm" type="submit">Save template name</button></form>${deliveryView()}`;
+  const paymentsView = () => onlinePayments.length ? `<p class="muted">Latest 100 online booking and membership payments. Captured payments that could not be applied are marked for owner review; resolve or refund them in Razorpay Dashboard.</p><div class="tbl-wrap" tabindex="0" role="region" aria-label="Online payments"><table class="bt"><thead><tr><th>Time</th><th>Type / reference</th><th>Payer</th><th>Amount</th><th>Status</th><th>Razorpay IDs</th></tr></thead><tbody>${onlinePayments.map((p) => `<tr><td>${esc(fmt(new Date(p.created_at * 1000)))}</td><td>${p.kind === "booking" ? `Booking ${esc(p.booking_reference || "")}` : `${esc(p.membership_plan)} membership`}</td><td>${esc(p.payer_name)}</td><td>${inr(Number(p.amount_paise) / 100)}</td><td><strong>${esc(p.status)}</strong>${p.status === "paid_conflict" ? `<br><small>Owner review required</small>` : ""}</td><td><small style="overflow-wrap:anywhere">${esc(p.razorpay_order_id || "Creating order")}<br>${esc(p.razorpay_payment_id || "")}</small></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><div class="ico"><i data-lucide="credit-card"></i></div><h3>No online payments yet</h3><p>Verified Razorpay booking and membership payments will appear here.</p></div>`;
   const deliveryView = () => `<section class="card" aria-labelledby="wa-delivery-title"><div class="bk-top"><h2 id="wa-delivery-title" style="font-size:1.5rem">WhatsApp delivery tracking</h2><button class="btn alt sm" id="wa-refresh" type="button">Refresh statuses</button></div>
     <p class="note">${waDelivery.webhook_credentials_configured ? "Webhook credentials are configured. Meta must also verify the callback and subscribe to messages." : "Setup required: securely add WHATSAPP_APP_SECRET and WHATSAPP_WEBHOOK_VERIFY_TOKEN, then configure the Meta callback."}<br>Callback path: <code>/sajilo-api/whatsapp/webhook</code><br>Last signed status callback: ${waDelivery.last_status_received_at ? esc(fmt(new Date(waDelivery.last_status_received_at * 1000))) : "Not received yet"}</p>
     <p class="muted"><strong>Accepted is not delivered.</strong> Sent means Meta sent the message; only Delivered or Read confirms receipt. Unknown means the send result could not be confirmed. Past tests cannot be recovered. This list shows the latest 50 booking notifications and signed status updates; no new message is sent by refreshing.</p>
@@ -444,9 +509,9 @@ async function owner() {
      dl.showModal(); $("#provider-name", dl).focus();
    };
    const draw = () => {
-     owner.tab = tab; const tabs = [["bookings", "Bookings"], ["providers", "Providers"], ["customers", "Customers"], ["feedback", "Feedback"], ["categories", "Categories"], ["settings", "Settings"]];
-     show(`<div class="wrap page-head"><div class="bk-top"><h1 style="font-size:clamp(2rem,5vw,3rem)">Owner desk</h1><button class="btn" id="add-provider"><i data-lucide="user-plus"></i> Add Provider</button></div><div class="stats">${[["Total bookings", sum.total_bookings], ["Pending", sum.pending_bookings], ["Completed", sum.completed_bookings], ["Providers to review", sum.pending_providers], ["Approved providers", sum.approved_providers], ["Customers", sum.total_customers], ["Commission earned", inr(sum.commission_earned)], ["Cash/UPI collected", inr(bks.filter((b) => b.payment_status === "Paid").reduce((t, b) => t + Number(b.price || 0), 0))], ["Payment due (completed)", inr(bks.filter((b) => b.status === "Completed" && b.payment_status !== "Paid").reduce((t, b) => t + Number(b.price || 0), 0))]].map(([l, n]) => `<div class="stat"><b>${n}</b>${l}</div>`).join("")}</div>
-     <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-tab="${k}">${l}</button>`).join("")}</div><div class="list" id="tv">${tab === "bookings" ? bookingsView() : tab === "providers" ? provView() : tab === "customers" ? custView() : tab === "feedback" ? fbView() : tab === "categories" ? catView() : settingsView()}</div></div>`);
+    owner.tab = tab; const tabs = [["bookings", "Bookings"], ["providers", "Providers"], ["customers", "Customers"], ["feedback", "Feedback"], ["payments", "Online payments"], ["categories", "Categories"], ["settings", "Settings"]];
+    show(`<div class="wrap page-head"><div class="bk-top"><h1 style="font-size:clamp(2rem,5vw,3rem)">Owner desk</h1><button class="btn" id="add-provider"><i data-lucide="user-plus"></i> Add Provider</button></div><div class="stats">${[["Total bookings", sum.total_bookings], ["Pending", sum.pending_bookings], ["Completed", sum.completed_bookings], ["Providers to review", sum.pending_providers], ["Approved providers", sum.approved_providers], ["Customers", sum.total_customers], ["Commission earned", inr(sum.commission_earned)], ["Booking payments recorded", inr(bks.filter((b) => b.payment_status === "Paid").reduce((t, b) => t + Number(b.price || 0), 0))], ["Payment due (completed)", inr(bks.filter((b) => b.status === "Completed" && b.payment_status !== "Paid").reduce((t, b) => t + Number(b.price || 0), 0))]].map(([l, n]) => `<div class="stat"><b>${n}</b>${l}</div>`).join("")}</div>
+    <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-tab="${k}">${l}</button>`).join("")}</div><div class="list" id="tv">${tab === "bookings" ? bookingsView() : tab === "providers" ? provView() : tab === "customers" ? custView() : tab === "feedback" ? fbView() : tab === "payments" ? paymentsView() : tab === "categories" ? catView() : settingsView()}</div></div>`);
      $("#add-provider").onclick = addProvider;
      app.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { if (dirty && !confirm("Discard unsaved changes?")) return; dirty = false; tab = b.dataset.tab; draw(); });
     const act = async (fn, msg) => { if (busy) return; busy = true; try { await fn(); await fetchAll(); dirty = false; toast(msg); draw(); } catch (e) { toast(e.message); } finally { busy = false; } };

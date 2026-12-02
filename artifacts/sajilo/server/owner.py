@@ -63,6 +63,21 @@ def customers():
     return jsonify([dict(row) for row in rows])
 
 
+@owner.get("/payments")
+@require_role("admin")
+def online_payments():
+    rows = get_db().execute("""
+        SELECT p.id,p.kind,p.membership_plan,p.amount_paise,p.currency,p.razorpay_order_id,
+               p.razorpay_payment_id,p.status,p.created_at,p.paid_at,
+               COALESCE(u.name,'Deleted account') AS payer_name,
+               CASE WHEN p.booking_id IS NOT NULL THEN 'SJL-'||LPAD(p.booking_id::text,5,'0') END
+                   AS booking_reference
+        FROM payment_orders p LEFT JOIN users u ON u.id=p.user_id
+        ORDER BY p.created_at DESC LIMIT 100
+    """).fetchall()
+    return jsonify([dict(row) for row in rows])
+
+
 @owner.get("/providers")
 @require_role("admin")
 def providers():
@@ -255,11 +270,22 @@ def set_payment(booking_id):
         raise APIError("Choose Cash, UPI or Other.")
     db = get_db()
     with db:
-        row = db.execute("SELECT status FROM bookings WHERE id=?", (booking_id,)).fetchone()
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT status,payment_status,payment_method FROM bookings WHERE id=? FOR UPDATE",
+            (booking_id,),
+        ).fetchone()
         if not row:
             raise APIError("Booking not found.", 404)
         if row["status"] == "Cancelled":
             raise APIError("Cancelled bookings cannot take payments.", 409)
+        if status == "Unpaid" and row["payment_method"] == "Razorpay":
+            raise APIError("Do not mark a captured Razorpay payment unpaid. Review or refund it in Razorpay Dashboard.", 409)
+        if status == "Paid" and row["payment_status"] != "Paid" and db.execute("""
+            SELECT 1 FROM payment_orders
+            WHERE booking_id=? AND status IN ('creating','created') LIMIT 1
+        """, (booking_id,)).fetchone():
+            raise APIError("A Razorpay checkout is still open. Wait for its result before recording an offline payment.", 409)
         db.execute("""UPDATE bookings SET payment_status=?,payment_method=?,
                       paid_at=CASE WHEN ?='Paid' THEN to_char(now() AT TIME ZONE 'utc','YYYY-MM-DD"T"HH24:MI:SS"Z"') ELSE NULL END
                       WHERE id=?""", (status, method, status, booking_id))
