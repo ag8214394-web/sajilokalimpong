@@ -1,6 +1,6 @@
 import os
 from datetime import timedelta
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, Response, g, jsonify, redirect, render_template, request
 from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import generate_password_hash
 from server.database import initialize, close_db
@@ -69,13 +69,15 @@ def create_app():
 
     @app.get("/robots.txt")
     def robots():
-        body = f"User-agent: *\nAllow: /\nDisallow: /owner-admin\nDisallow: /sajilo-api/\n\nSitemap: {request.url_root}sitemap.xml\n"
+        body = ("User-agent: *\nAllow: /\nDisallow: /services\nDisallow: /book\nDisallow: /dashboard\n"
+                "Disallow: /provider/dashboard\nDisallow: /owner-admin\nDisallow: /sajilo-api/\n\n"
+                f"Sitemap: {request.url_root}sitemap.xml\n")
         return Response(body, mimetype="text/plain")
 
     @app.get("/sitemap.xml")
     def sitemap():
         urls = "".join(f"<url><loc>{request.url_root.rstrip('/')}{path}</loc></url>"
-                       for path in ("/", "/services", "/provider/register", "/privacy-policy"))
+                       for path in ("/privacy-policy",))
         xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
         return Response(xml, mimetype="application/xml")
 
@@ -98,6 +100,18 @@ def create_app():
     @app.get("/provider/forgot-password")
     @app.get("/owner-admin/recover")
     def frontend():
+        public_auth_pages = {
+            "/login", "/signup", "/provider/login", "/provider/register",
+            "/forgot-password", "/provider/forgot-password",
+            "/owner-admin", "/owner-admin/recover",
+        }
+        if g.user and request.path == "/":
+            destination = "/owner-admin" if g.user["role"] == "admin" else (
+                "/provider/dashboard" if g.user["role"] == "provider" else "/dashboard"
+            )
+            return redirect(destination, code=302)
+        if not g.user and request.path not in public_auth_pages:
+            return redirect("/login", code=302)
         return render_template("index.html")
 
     return app

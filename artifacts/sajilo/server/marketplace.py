@@ -50,18 +50,27 @@ def health():
 
 
 @marketplace.get("/categories")
+@require_role("customer", "provider", "admin")
 def list_categories():
     return jsonify(categories())
 
 
+@marketplace.get("/provider/application-categories")
+def provider_application_categories():
+    """Expose only the choices needed to submit a provider application."""
+    rows = get_db().execute("SELECT id,name FROM categories ORDER BY id").fetchall()
+    return jsonify([{"id": row["id"], "name": row["name"]} for row in rows])
+
+
 @marketplace.get("/categories/<int:category_id>/image")
+@require_role("customer", "provider", "admin")
 def category_image(category_id):
     row = get_db().execute("SELECT content_type,data FROM category_images WHERE category_id=?",
                            (category_id,)).fetchone()
     if not row:
         raise APIError("Image not found.", 404)
     response = Response(bytes(row["data"]), mimetype=row["content_type"])
-    response.headers["Cache-Control"] = "public, max-age=86400"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -80,13 +89,14 @@ def photo_type(data):
 
 
 @marketplace.get("/photos/<int:photo_id>")
+@require_role("customer", "provider", "admin")
 def provider_photo(photo_id):
     row = get_db().execute("""SELECT ph.content_type,ph.data FROM provider_photos ph JOIN users u ON u.id=ph.user_id
                               WHERE ph.id=? AND u.status='approved'""", (photo_id,)).fetchone()
     if not row:
         raise APIError("Photo not found.", 404)
     response = Response(bytes(row["data"]), mimetype=row["content_type"])
-    response.headers["Cache-Control"] = "public, max-age=86400"
+    response.headers["Cache-Control"] = "private, no-store"
     return response
 
 
@@ -137,11 +147,13 @@ def my_provider():
 
 
 @marketplace.get("/locations")
+@require_role("customer", "provider", "admin")
 def locations():
     return jsonify(["Kalimpong, West Bengal, India"])
 
 
 @marketplace.get("/providers")
+@require_role("customer", "provider", "admin")
 def providers():
     query = """SELECT u.id FROM users u JOIN provider_profiles p ON p.user_id=u.id
                JOIN categories c ON c.id=p.category_id WHERE u.status='approved'"""

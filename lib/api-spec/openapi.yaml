@@ -27,15 +27,29 @@ paths:
   /categories:
     get:
       operationId: listCategories
+      security:
+        - sessionCookie: []
       responses:
         "200":
           description: Active service categories
           content:
             application/json:
               schema: {type: array, items: {$ref: "#/components/schemas/Category"}}
+        "401": {description: Sign in required}
+  /provider/application-categories:
+    get:
+      operationId: listProviderApplicationCategories
+      responses:
+        "200":
+          description: Minimal category choices for a provider application
+          content:
+            application/json:
+              schema: {type: array, items: {$ref: "#/components/schemas/ProviderApplicationCategory"}}
   /providers:
     get:
       operationId: listProviders
+      security:
+        - sessionCookie: []
       parameters:
         - {name: city, in: query, schema: {type: string}}
         - {name: category_id, in: query, schema: {type: integer}}
@@ -46,15 +60,19 @@ paths:
           content:
             application/json:
               schema: {type: array, items: {$ref: "#/components/schemas/Provider"}}
+        "401": {description: Sign in required}
   /locations:
     get:
       operationId: listLocations
+      security:
+        - sessionCookie: []
       responses:
         "200":
           description: Suggested cities
           content:
             application/json:
               schema: {type: array, items: {type: string}}
+        "401": {description: Sign in required}
   /auth/register:
     post:
       operationId: registerUser
@@ -203,6 +221,11 @@ paths:
       responses:
         "200": {description: Deleted if not in use}
 components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: sajilo_session
   schemas:
     HealthStatus:
       type: object
@@ -236,6 +259,12 @@ components:
         icon: {type: string}
         base_price: {type: number}
         provider_count: {type: integer}
+    ProviderApplicationCategory:
+      type: object
+      required: [id, name]
+      properties:
+        id: {type: integer}
+        name: {type: string}
     CategoryInput:
       type: object
       required: [name, description, icon, base_price]

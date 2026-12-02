@@ -46,6 +46,35 @@ class OwnerProviderTests(unittest.TestCase):
         with database.connect() as db:
             db.execute(f"DROP SCHEMA {schema} CASCADE")
 
+    def test_guests_are_gated_from_marketplace_pages_and_service_details(self):
+        guest = self.app.test_client()
+        for path in ("/", "/services", "/book", "/dashboard", "/provider/dashboard"):
+            with self.subTest(path=path):
+                response = guest.get(path)
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.headers["Location"], "/login")
+
+        for path in ("/sajilo-api/categories", "/sajilo-api/locations", "/sajilo-api/providers",
+                     "/sajilo-api/categories/1/image", "/sajilo-api/photos/1"):
+            with self.subTest(path=path):
+                self.assertEqual(guest.get(path).status_code, 401)
+
+        choices = guest.get("/sajilo-api/provider/application-categories")
+        self.assertEqual(choices.status_code, 200)
+        self.assertTrue(choices.json)
+        self.assertEqual(set(choices.json[0]), {"id", "name"})
+        self.assertEqual(self.client.get("/sajilo-api/categories").status_code, 200)
+        self.assertEqual(self.client.get("/").headers["Location"], "/owner-admin")
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('Gate Customer','gate@example.test','9876543225','x','customer','approved')
+            """).lastrowid
+        customer = self.app.test_client()
+        with customer.session_transaction() as session:
+            session.update(uid=customer_id, version=1)
+        self.assertEqual(customer.get("/").headers["Location"], "/dashboard")
+
     def test_admin_sees_stored_customer_data(self):
         with database.connect() as db:
             customer_id = db.execute("""
@@ -413,12 +442,13 @@ class OwnerProviderTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json["image_version"], 1)
         guest = self.app.test_client()
-        img = guest.get("/sajilo-api/categories/1/image")
+        self.assertEqual(guest.get("/sajilo-api/categories/1/image").status_code, 401)
+        img = self.client.get("/sajilo-api/categories/1/image")
         self.assertEqual((img.status_code, img.mimetype, img.data), (200, "image/png", png))
         self.assertEqual(guest.put(url, data=png).status_code, 403)
         self.assertEqual(self.client.put(url, data=png, headers=self.headers).json["image_version"], 2)
         self.assertEqual(self.client.delete(url, headers=self.headers).json["image_version"], None)
-        self.assertEqual(guest.get("/sajilo-api/categories/1/image").status_code, 404)
+        self.assertEqual(self.client.get("/sajilo-api/categories/1/image").status_code, 404)
 
     def test_completion_needs_admin_issued_code_then_customer_can_review(self):
         provider = self.post().json
@@ -494,7 +524,7 @@ class OwnerProviderTests(unittest.TestCase):
         active = self.add_booking(provider["id"], customer_id, "Approved")
         with database.connect() as db:
             db.execute("UPDATE bookings SET rating=4 WHERE id=?", (done,))
-        listed = self.app.test_client().get("/sajilo-api/providers").json[0]
+        listed = self.client.get("/sajilo-api/providers").json[0]
         self.assertEqual((listed["avg_rating"], listed["rating_count"]), (4.0, 1))
         customer = self.app.test_client()
         with customer.session_transaction() as session:
@@ -529,10 +559,11 @@ class OwnerProviderTests(unittest.TestCase):
             r = worker.put("/sajilo-api/provider/photos/work", data=png, headers=h)
             self.assertEqual(r.status_code, 200)
         self.assertEqual(worker.put("/sajilo-api/provider/photos/work", data=png, headers=h).status_code, 409)
-        listed = self.app.test_client().get("/sajilo-api/providers").json[0]
+        listed = self.client.get("/sajilo-api/providers").json[0]
         self.assertEqual(len(listed["work_photos"]), 6)
         guest = self.app.test_client()
-        self.assertEqual(guest.get(f"/sajilo-api/photos/{listed['profile_photo']}").data, png)
+        self.assertEqual(guest.get(f"/sajilo-api/photos/{listed['profile_photo']}").status_code, 401)
+        self.assertEqual(worker.get(f"/sajilo-api/photos/{listed['profile_photo']}").data, png)
         self.assertEqual(guest.put("/sajilo-api/provider/photos/work", data=png).status_code, 403)
         self.assertEqual(self.client.delete(f"/sajilo-api/owner/photos/{listed['work_photos'][0]}", headers=self.headers).status_code, 200)
         self.assertEqual(worker.delete(f"/sajilo-api/provider/photos/{listed['work_photos'][1]}", headers=h).status_code, 200)

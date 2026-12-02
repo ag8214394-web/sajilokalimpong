@@ -1,6 +1,6 @@
 (() => {
 const API = "/sajilo-api";
-const S = { user: null, csrf: "", categories: [], locations: [] };
+const S = { user: null, csrf: "", categories: [], locations: [], categoriesFull: false };
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -11,7 +11,7 @@ const PH = "+91 3552-355627", TEL = "tel:+913552355627";
 const LOCATION = "Kalimpong, West Bengal, India";
 const inr = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(n || 0));
 const fmt = (d) => new Date(d).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-let refresher = null, maps = [], busy = false;
+let refresher = null, maps = [], busy = false, authRedirecting = false;
 
 async function api(path, opts = {}, csrfRetried = false) {
   const o = { credentials: "same-origin", method: opts.method || "GET", headers: {} };
@@ -43,15 +43,14 @@ async function api(path, opts = {}, csrfRetried = false) {
       S.user = refreshed.user;
       renderNav();
       if (refreshed.user) await route();
+      else forceLogin();
       throw new Error(refreshed.user
         ? "The signed-in account changed in another tab. Review the page before saving again."
-        : "Your login expired. Sign in again; this page will keep your unsaved form open.");
+        : "Your login expired. Please sign in again.");
     }
     if (r.status === 401 && S.user) {
-      S.user = null;
-      refresher = null;
-      renderNav();
-      throw new Error("Your login expired. Sign in again; this page will keep your unsaved form open.");
+      forceLogin();
+      throw new Error("Your login expired. Please sign in again.");
     }
     throw new Error(j.error || "Something went wrong (" + r.status + ").");
   }
@@ -112,7 +111,15 @@ async function startRazorpayPayment(orderPath, orderBody, afterPaid) {
   checkout.on("payment.failed", () => toast("Payment failed. You can try again."));
   checkout.open();
 }
-async function loadSession() { const j = await api("/session"); S.user = j.user; S.csrf = j.csrf; renderNav(); }
+async function loadSession() {
+  const previousId = S.user?.id ?? null;
+  const j = await api("/session");
+  S.user = j.user; S.csrf = j.csrf;
+  if ((S.user?.id ?? null) !== previousId) {
+    S.categories = []; S.locations = []; S.categoriesFull = false;
+  }
+  renderNav();
+}
 let sessionRefreshing = false;
 async function refreshSession() {
   if (!S.user || sessionRefreshing || document.hidden) return;
@@ -150,11 +157,11 @@ function skeleton() { show(`<div class="wrap section"><div class="list"><div cla
 function renderNav() {
   const u = S.user, p = location.pathname;
   const a = (h, t, c = "") => `<a href="${h}" data-link class="${c} ${p === h ? "on" : ""}">${t}</a>`;
-  let h = a("/services", "Services") + a("/book", "Book a job") + `<a href="/#support" data-link>Help</a>`;
-  if (!u) h += a("/provider/login", "For providers") + a("/login", "Log in") + a("/signup", "Sign up", "cta") + a("/owner-admin", "Admin");
+  let h = "";
+  if (!u) h = a("/login", "Log in") + a("/signup", "Sign up", "cta") + a("/provider/login", "For providers") + a("/owner-admin", "Admin");
   else {
-    if (u.role === "customer") h += a("/dashboard", "My bookings");
-    if (u.role === "provider") h += a("/provider/dashboard", "Provider desk");
+    if (u.role === "customer") h = a("/services", "Services") + a("/book", "Book a job") + `<a href="/#support" data-link>Help</a>` + a("/dashboard", "My bookings");
+    if (u.role === "provider") h = a("/services", "Services") + a("/provider/dashboard", "Provider desk");
     if (u.role === "admin") h = a("/owner-admin", "Manage");
     h += `<button id="logout">Log out</button>`;
   }
@@ -162,11 +169,22 @@ function renderNav() {
   $("#nav").innerHTML = h; icons_();
   const l = $("#logout"); if (l) l.onclick = logout;
 }
+function forceLogin() {
+  const current = location.pathname;
+  const target = current === "/owner-admin" ? "/owner-admin"
+    : current === "/provider/dashboard" || current === "/provider/login" ? "/provider/login" : "/login";
+  authRedirecting = true;
+  S.user = null; S.categories = []; S.locations = []; S.categoriesFull = false; refresher = null;
+  history.replaceState({}, "", target);
+  renderNav();
+  document.title = target === "/owner-admin" ? "Owner sign in — Sajilo" : target === "/provider/login" ? "Provider login — Sajilo" : "Sign in — Sajilo";
+  if (target === "/owner-admin") owner();
+  else authPage(target === "/provider/login" ? "provider" : "customer", "login");
+}
 async function logout() {
   try { const wasAdmin = S.user.role === "admin"; await api("/auth/logout", { method: "POST" }); await loadSession(); go(wasAdmin ? "/" : "/"); toast("Logged out."); } catch (e) { toast(e.message); }
 }
 
-const IN_APP = /; wv\)/.test(navigator.userAgent); // Android app WebView: open on login, then services
 function go(path) { history.pushState({}, "", path); route(); }
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a[data-link]");
@@ -176,8 +194,15 @@ window.addEventListener("popstate", route);
 $("#menuBtn").onclick = () => { const n = $("#nav"); const o = n.classList.toggle("open"); $("#menuBtn").setAttribute("aria-expanded", o); };
 
 async function ensureRef() {
-  if (!S.categories.length) S.categories = await api("/categories");
+  if (!S.user) throw new Error("Sign in to view services.");
+  if (!S.categoriesFull) { S.categories = await api("/categories"); S.categoriesFull = true; }
   if (!S.locations.length) S.locations = await api("/locations");
+}
+async function ensureApplicationCategories() {
+  if (!S.categories.length || S.categoriesFull) {
+    S.categories = await api("/provider/application-categories");
+    S.categoriesFull = false;
+  }
 }
 const cityOpts = (sel = "", any = "Any city") => `<option value="">${any}</option>` + S.locations.map((c) => `<option ${c === sel ? "selected" : ""}>${esc(c)}</option>`).join("");
 const catOpts = (sel = "", any = "All services") => `<option value="">${any}</option>` + S.categories.map((c) => `<option value="${c.id}" ${String(c.id) === String(sel) ? "selected" : ""}>${esc(c.name)}</option>`).join("");
@@ -186,21 +211,33 @@ const cityList = () => `<datalist id="cities">${[...new Set([LOCATION, ...S.loca
 /* guard + routing */
 const routes = {
   "/": home, "/services": services, "/book": book, "/login": () => authPage("customer", "login"), "/signup": () => authPage("customer", "signup"),
-  "/dashboard": dashboard, "/provider/login": () => authPage("provider", "login"), "/provider/register": () => authPage("provider", "signup"),
+  "/dashboard": dashboard, "/provider/login": () => authPage("provider", "login"), "/provider/register": async () => { await ensureApplicationCategories(); authPage("provider", "signup"); },
   "/provider/dashboard": providerDash, "/owner-admin": owner, "/forgot-password": () => resetPage("customer"), "/provider/forgot-password": () => resetPage("provider"), "/owner-admin/recover": recoverPage,
 };
+const PUBLIC_AUTH_PAGES = new Set(["/login", "/signup", "/provider/login", "/provider/register", "/forgot-password", "/provider/forgot-password", "/owner-admin", "/owner-admin/recover"]);
+function dashboardPath(user = S.user) {
+  return user?.role === "admin" ? "/owner-admin" : user?.role === "provider" ? "/provider/dashboard" : "/dashboard";
+}
 async function route() {
+  authRedirecting = false;
   refresher = null; $("#nav").classList.remove("open");
   const p = location.pathname.replace(/\/+$/, "") || "/";
   renderNav();
+  if (!S.user && !PUBLIC_AUTH_PAGES.has(p)) {
+    history.replaceState({}, "", "/login");
+    document.title = "Sign in — Sajilo";
+    return authPage("customer", "login");
+  }
+  if (S.user && p === "/") {
+    history.replaceState({}, "", dashboardPath());
+    return route();
+  }
   skeleton();
-  try { await ensureRef(); } catch (e) { return retry(e.message, route); }
-  if (p === "/" && !S.user && IN_APP) { history.replaceState({}, "", "/login"); return route(); }
   const f = routes[p];
   const pageNames = {"/":"Trusted local help in Kalimpong", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal"};
   document.title = (pageNames[p] || "Page not found") + " — Sajilo";
   if (!f) return show(`<div class="wrap section"><div class="empty"><div class="ico"><i data-lucide="map-pin-off"></i></div><h2>Wrong turn</h2><p>This page does not exist.</p><a class="btn" href="/" data-link>Back home</a></div></div>`);
-  try { await f(); } catch (e) { retry(e.message, route); }
+  try { await f(); } catch (e) { if (!authRedirecting) retry(e.message, route); }
   const hs = location.hash && document.getElementById(location.hash.slice(1));
   if (hs) { hs.scrollIntoView(); hs.focus({ preventScroll: true }); } else { window.scrollTo(0, 0); app.focus({ preventScroll: true }); }
 }
@@ -236,6 +273,7 @@ function home() {
 
 /* SERVICES */
 async function services() {
+  await ensureRef();
   const q = new URLSearchParams(location.search);
   show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Services &amp; providers</h1><p class="muted">Search approved local professionals.</p>
   <form class="filters" id="f" role="search"><div><label for="q">Search</label><input id="q" type="search" value="${esc(q.get("q") || "")}" placeholder="Name or skill"></div>
@@ -287,7 +325,7 @@ function authPage(role, mode) {
       await loadSession();
       if (signup && prov) return show(`<div class="auth"><div class="empty"><div class="ico"><i data-lucide="clipboard-check"></i></div><h2>Application submitted</h2><p>${esc(r.message || "Our team will review your details. You will be able to log in once approved.")}</p><a class="btn" href="/" data-link>Back home</a></div></div>`);
       toast(signup ? "Welcome to Sajilo." : "Logged in.");
-      go(prov ? "/provider/dashboard" : sessionStorage.getItem("next") || (IN_APP ? "/services" : "/dashboard")); sessionStorage.removeItem("next");
+      go(prov ? "/provider/dashboard" : "/dashboard");
     } catch (er) { $("#msg").innerHTML = errBox(er.message); icons_(); } finally { busy = false; btn.disabled = false; }
   };
 }
@@ -320,8 +358,9 @@ function recoverPage() {
 /* BOOK */
 async function book() {
   if (!S.user || S.user.role !== "customer") {
-    return show(`<div class="auth"><div class="empty"><div class="ico"><i data-lucide="lock-keyhole"></i></div><h2>${S.user ? "Customers only" : "Log in to book"}</h2><p>${S.user ? "Booking is for customer accounts." : "Create a free customer account so you can track your booking."}</p>${S.user ? "" : `<div class="actions" style="justify-content:center"><a class="btn" href="/login" data-link id="nl">Log in</a><a class="btn alt" href="/signup" data-link>Sign up</a></div>`}</div></div>`), sessionStorage.setItem("next", "/book" + location.search);
+    return show(`<div class="auth"><div class="empty"><div class="ico"><i data-lucide="lock-keyhole"></i></div><h2>${S.user ? "Customers only" : "Log in to book"}</h2><p>${S.user ? "Booking is for customer accounts." : "Create a free customer account so you can track your booking."}</p>${S.user ? "" : `<div class="actions" style="justify-content:center"><a class="btn" href="/login" data-link id="nl">Log in</a><a class="btn alt" href="/signup" data-link>Sign up</a></div>`}</div></div>`);
   }
+  await ensureRef();
   const q = new URLSearchParams(location.search); let pin = null, marker = null, provs = [];
   const min = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4 + 36e5).toISOString().slice(0, 16);
   show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Book a job</h1><p class="muted">Final price is confirmed by your provider after our team approves the booking.</p>
