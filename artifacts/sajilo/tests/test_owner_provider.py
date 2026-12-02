@@ -2,6 +2,8 @@
 import sys
 import os
 import json
+import hashlib
+import hmac
 import unittest
 import uuid
 from pathlib import Path
@@ -413,6 +415,273 @@ class OwnerProviderTests(unittest.TestCase):
                         '2027-01-01T12:00:00Z',27.0594,88.4692,?)
             """, (customer_id, provider_id, booking_status))
             return cursor.lastrowid
+
+    def make_customer_client(self, email="payer@example.test"):
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('Payment Customer',?,'9876543211','x','customer','approved')
+            """, (email,)).lastrowid
+        client = self.app.test_client()
+        with client.session_transaction() as session:
+            session.update(uid=customer_id, version=1, csrf="payment-csrf")
+        return client
+
+    def test_booking_checkout_uses_server_price_and_marks_only_verified_capture_paid(self):
+        provider = self.post().json
+        customer = self.make_customer_client()
+        with customer.session_transaction() as session:
+            customer_id = session["uid"]
+        booking_id = self.add_booking(provider["id"], customer_id)
+        with database.connect() as db:
+            db.execute("UPDATE bookings SET customer_id=?,provider_id=?,price=799.99,status='Approved' WHERE id=?",
+                       (customer_id, provider["id"], booking_id))
+
+        with patch.dict(os.environ, {"RAZORPAY_KEY_ID": "rzp_test_id", "RAZORPAY_KEY_SECRET": "fake-test-secret"}), \
+                patch("server.payments._gateway_request", return_value={
+                    "id": "order_test123", "amount": 79999, "currency": "INR",
+                }) as gateway:
+            order_response = customer.post(
+                f"/sajilo-api/payments/bookings/{booking_id}/order",
+                json={"amount": 1},
+                headers={"X-CSRF-Token": "payment-csrf"},
+            )
+            self.assertEqual(order_response.status_code, 200, order_response.json)
+            order = order_response.json
+            self.assertEqual((order["amount"], order["currency"]), (79999, "INR"))
+            self.assertEqual(order["key_id"], "rzp_test_id")
+            self.assertNotIn("key_secret", order)
+            gateway.assert_called_once()
+            self.assertEqual(gateway.call_args.args[1], "orders")
+
+            payment_id = "pay_test123"
+            signature = hmac.new(
+                b"fake-test-secret",
+                f"order_test123|{payment_id}".encode(),
+                hashlib.sha256,
+            ).hexdigest()
+            with patch("server.payments._gateway_request", return_value={
+                "id": payment_id, "order_id": "order_test123", "amount": 79999,
+                "currency": "INR", "status": "captured",
+            }) as payment_lookup:
+                verified = customer.post("/sajilo-api/payments/verify", json={
+                    "payment_ref": order["payment_ref"],
+                    "razorpay_order_id": "order_test123",
+                    "razorpay_payment_id": payment_id,
+                    "razorpay_signature": signature,
+                }, headers={"X-CSRF-Token": "payment-csrf"})
+
+        self.assertEqual(verified.status_code, 200, verified.json)
+        payment_lookup.assert_called_once()
+        with database.connect() as db:
+            booking = db.execute(
+                "SELECT payment_status,payment_method,price FROM bookings WHERE id=?", (booking_id,)
+            ).fetchone()
+            transaction = db.execute(
+                "SELECT status,amount_paise,razorpay_payment_id FROM payment_orders WHERE id=?",
+                (order["payment_ref"],),
+            ).fetchone()
+        self.assertEqual((booking["payment_status"], booking["payment_method"]), ("Paid", "Razorpay"))
+        self.assertEqual(booking["price"], 799.99)
+        self.assertEqual((transaction["status"], transaction["amount_paise"], transaction["razorpay_payment_id"]),
+                         ("paid", 79999, payment_id))
+
+    def test_invalid_payment_signature_never_marks_booking_paid(self):
+        provider = self.post().json
+        customer = self.make_customer_client("invalid-payer@example.test")
+        with customer.session_transaction() as session:
+            customer_id = session["uid"]
+        booking_id = self.add_booking(provider["id"], customer_id)
+        with database.connect() as db:
+            db.execute("UPDATE bookings SET price=250,status='Approved' WHERE id=?", (booking_id,))
+        with patch.dict(os.environ, {"RAZORPAY_KEY_ID": "rzp_test_id", "RAZORPAY_KEY_SECRET": "fake-test-secret"}), \
+                patch("server.payments._gateway_request", return_value={
+                    "id": "order_bad123", "amount": 25000, "currency": "INR",
+                }):
+            order = customer.post(
+                f"/sajilo-api/payments/bookings/{booking_id}/order",
+                json={}, headers={"X-CSRF-Token": "payment-csrf"},
+            ).json
+            with patch("server.payments._gateway_request") as payment_lookup:
+                response = customer.post("/sajilo-api/payments/verify", json={
+                    "payment_ref": order["payment_ref"],
+                    "razorpay_order_id": order["order_id"],
+                    "razorpay_payment_id": "pay_bad123",
+                    "razorpay_signature": "0" * 64,
+                }, headers={"X-CSRF-Token": "payment-csrf"})
+        self.assertEqual(response.status_code, 400)
+        payment_lookup.assert_not_called()
+        with database.connect() as db:
+            booking = db.execute("SELECT payment_status FROM bookings WHERE id=?", (booking_id,)).fetchone()
+        self.assertEqual(booking["payment_status"], "Unpaid")
+
+    def test_changed_booking_price_uses_new_order_and_quarantines_late_old_capture(self):
+        provider = self.post().json
+        customer = self.make_customer_client("changed-price@example.test")
+        with customer.session_transaction() as session:
+            customer_id = session["uid"]
+        booking_id = self.add_booking(provider["id"], customer_id)
+        with database.connect() as db:
+            db.execute("UPDATE bookings SET price=250,status='Approved' WHERE id=?", (booking_id,))
+        with patch.dict(os.environ, {"RAZORPAY_KEY_ID": "rzp_test_id", "RAZORPAY_KEY_SECRET": "fake-test-secret"}), \
+                patch("server.payments._gateway_request", side_effect=[
+                    {"id": "order_old123", "amount": 25000, "currency": "INR"},
+                    {"id": "order_new123", "amount": 30000, "currency": "INR"},
+                ]) as gateway:
+            old_order = customer.post(
+                f"/sajilo-api/payments/bookings/{booking_id}/order",
+                json={}, headers={"X-CSRF-Token": "payment-csrf"},
+            ).json
+            with database.connect() as db:
+                db.execute("UPDATE bookings SET price=300 WHERE id=?", (booking_id,))
+            new_order = customer.post(
+                f"/sajilo-api/payments/bookings/{booking_id}/order",
+                json={}, headers={"X-CSRF-Token": "payment-csrf"},
+            ).json
+            self.assertNotEqual(old_order["order_id"], new_order["order_id"])
+            self.assertEqual((old_order["amount"], new_order["amount"]), (25000, 30000))
+            self.assertEqual(gateway.call_count, 2)
+            payment_id = "pay_old123"
+            signature = hmac.new(
+                b"fake-test-secret",
+                f"{old_order['order_id']}|{payment_id}".encode(),
+                hashlib.sha256,
+            ).hexdigest()
+            with patch("server.payments._gateway_request", return_value={
+                "id": payment_id, "order_id": old_order["order_id"], "amount": 25000,
+                "currency": "INR", "status": "captured",
+            }):
+                response = customer.post("/sajilo-api/payments/verify", json={
+                    "payment_ref": old_order["payment_ref"],
+                    "razorpay_order_id": old_order["order_id"],
+                    "razorpay_payment_id": payment_id,
+                    "razorpay_signature": signature,
+                }, headers={"X-CSRF-Token": "payment-csrf"})
+        self.assertEqual(response.status_code, 409)
+        with database.connect() as db:
+            booking = db.execute("SELECT payment_status FROM bookings WHERE id=?", (booking_id,)).fetchone()
+            status = db.execute(
+                "SELECT status FROM payment_orders WHERE id=?", (old_order["payment_ref"],)
+            ).fetchone()[0]
+        self.assertEqual(booking["payment_status"], "Unpaid")
+        self.assertEqual(status, "paid_conflict")
+
+    def test_provider_membership_payment_activates_only_after_verified_capture(self):
+        provider = self.post().json
+        with database.connect() as db:
+            db.execute("INSERT INTO settings(key,value) VALUES ('membership_monthly_fee','199')")
+        worker = self.app.test_client()
+        with worker.session_transaction() as session:
+            session.update(uid=provider["id"], version=1, csrf="provider-payment-csrf")
+
+        with patch.dict(os.environ, {"RAZORPAY_KEY_ID": "rzp_test_id", "RAZORPAY_KEY_SECRET": "fake-test-secret"}), \
+                patch("server.payments._gateway_request", return_value={
+                    "id": "order_member123", "amount": 19900, "currency": "INR",
+                }):
+            order_response = worker.post(
+                "/sajilo-api/payments/membership/order",
+                json={"plan": "monthly"},
+                headers={"X-CSRF-Token": "provider-payment-csrf"},
+            )
+            self.assertEqual(order_response.status_code, 200, order_response.json)
+            order = order_response.json
+            payment_id = "pay_member123"
+            signature = hmac.new(
+                b"fake-test-secret",
+                f"order_member123|{payment_id}".encode(),
+                hashlib.sha256,
+            ).hexdigest()
+            with patch("server.payments._gateway_request", return_value={
+                "id": payment_id, "order_id": "order_member123", "amount": 19900,
+                "currency": "INR", "status": "captured",
+            }):
+                verified = worker.post("/sajilo-api/payments/verify", json={
+                    "payment_ref": order["payment_ref"],
+                    "razorpay_order_id": "order_member123",
+                    "razorpay_payment_id": payment_id,
+                    "razorpay_signature": signature,
+                }, headers={"X-CSRF-Token": "provider-payment-csrf"})
+        self.assertEqual(verified.status_code, 200, verified.json)
+        with database.connect() as db:
+            membership = db.execute(
+                "SELECT amount,method,plan FROM provider_memberships WHERE user_id=?", (provider["id"],)
+            ).fetchone()
+        self.assertEqual((membership["amount"], membership["method"], membership["plan"]),
+                         (199.0, "Razorpay", "monthly"))
+
+    def test_signed_razorpay_webhook_is_csrf_exempt_and_idempotent(self):
+        provider = self.post().json
+        customer = self.make_customer_client("webhook-payer@example.test")
+        with customer.session_transaction() as session:
+            customer_id = session["uid"]
+        booking_id = self.add_booking(provider["id"], customer_id)
+        with database.connect() as db:
+            db.execute("UPDATE bookings SET price=350,status='Approved' WHERE id=?", (booking_id,))
+        with patch.dict(os.environ, {"RAZORPAY_KEY_ID": "rzp_test_id", "RAZORPAY_KEY_SECRET": "fake-test-secret"}), \
+                patch("server.payments._gateway_request", return_value={
+                    "id": "order_hook123", "amount": 35000, "currency": "INR",
+                }):
+            order = customer.post(
+                f"/sajilo-api/payments/bookings/{booking_id}/order",
+                json={}, headers={"X-CSRF-Token": "payment-csrf"},
+            ).json
+        raw = json.dumps({
+            "event": "payment.captured",
+            "payload": {"payment": {"entity": {
+                "id": "pay_hook123", "order_id": order["order_id"],
+                "amount": 35000, "currency": "INR", "status": "captured",
+            }}},
+        }, separators=(",", ":")).encode()
+        webhook_secret = "razorpay-hook-secret"
+        signature = hmac.new(webhook_secret.encode(), raw, hashlib.sha256).hexdigest()
+        with patch.dict(os.environ, {"RAZORPAY_WEBHOOK_SECRET": webhook_secret}):
+            bad = self.app.test_client().post(
+                "/sajilo-api/payments/webhook", data=raw,
+                content_type="application/json", headers={"X-Razorpay-Signature": "0" * 64},
+            )
+            client = self.app.test_client()
+            first = client.post(
+                "/sajilo-api/payments/webhook", data=raw, content_type="application/json",
+                headers={"X-Razorpay-Signature": signature},
+            )
+            duplicate = client.post(
+                "/sajilo-api/payments/webhook", data=raw, content_type="application/json",
+                headers={"X-Razorpay-Signature": signature},
+            )
+        self.assertEqual(bad.status_code, 403)
+        self.assertEqual((first.status_code, duplicate.status_code), (200, 200))
+        with database.connect() as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM provider_memberships").fetchone()[0], 0)
+            booking = db.execute(
+                "SELECT payment_status,payment_method FROM bookings WHERE id=?", (booking_id,)
+            ).fetchone()
+            membership_count = db.execute(
+                "SELECT COUNT(*) FROM payment_orders WHERE razorpay_payment_id='pay_hook123' AND status='paid'"
+            ).fetchone()[0]
+        self.assertEqual((booking["payment_status"], booking["payment_method"]), ("Paid", "Razorpay"))
+        self.assertEqual(membership_count, 1)
+
+    def test_owner_payment_history_is_admin_only(self):
+        provider = self.post().json
+        customer = self.make_customer_client("ledger-payer@example.test")
+        with customer.session_transaction() as session:
+            customer_id = session["uid"]
+        booking_id = self.add_booking(provider["id"], customer_id)
+        with database.connect() as db:
+            db.execute("""
+                INSERT INTO payment_orders
+                    (id,kind,user_id,booking_id,amount_paise,currency,razorpay_order_id,
+                     razorpay_payment_id,status,created_at,paid_at)
+                VALUES ('ledger12345678901234567890','booking',?,?,25000,'INR','order_ledger123',
+                        'pay_ledger123','paid',100,200)
+            """, (customer_id, booking_id))
+        response = self.client.get("/sajilo-api/owner/payments")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json[0]["payer_name"], "Payment Customer")
+        self.assertEqual(response.json[0]["booking_reference"], f"SJL-{booking_id:05d}")
+        self.assertEqual(response.json[0]["amount_paise"], 25000)
+        self.assertEqual(self.app.test_client().get("/sajilo-api/owner/payments").status_code, 401)
+        self.assertEqual(customer.get("/sajilo-api/owner/payments").status_code, 403)
 
     def test_creation_is_atomic_private_and_keeps_admin_session(self):
         response = self.post(role="admin")

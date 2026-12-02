@@ -8,6 +8,7 @@ from server.security import APIError, load_user
 from server.auth import auth
 from server.marketplace import marketplace
 from server.owner import owner
+from server.payments import payments
 from server.whatsapp_webhook import whatsapp_webhook
 
 
@@ -33,6 +34,7 @@ def create_app():
     app.register_blueprint(auth)
     app.register_blueprint(marketplace)
     app.register_blueprint(owner)
+    app.register_blueprint(payments)
     app.register_blueprint(whatsapp_webhook)
 
     @app.errorhandler(APIError)

@@ -102,7 +102,9 @@ def csrf_token():
 def load_user():
     g.user = None
     # Only this exact endpoint uses Meta HMAC authentication instead of session/CSRF.
-    if request.endpoint in ("whatsapp_webhook.verify", "whatsapp_webhook.receive"):
+    if request.endpoint in (
+        "whatsapp_webhook.verify", "whatsapp_webhook.receive", "payments.razorpay_webhook",
+    ):
         return
     if session.get("uid") is not None:
         row = get_db().execute("SELECT * FROM users WHERE id=?", (session["uid"],)).fetchone()
