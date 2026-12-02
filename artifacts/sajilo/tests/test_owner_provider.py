@@ -699,6 +699,31 @@ class OwnerProviderTests(unittest.TestCase):
         self.assertEqual((transaction["status"], transaction["amount_paise"], transaction["razorpay_payment_id"]),
                          ("paid", 79999, payment_id))
 
+    def test_zero_price_booking_rejects_online_payment_before_gateway_order(self):
+        provider = self.post().json
+        customer = self.make_customer_client("zero-price@example.test")
+        with customer.session_transaction() as session:
+            customer_id = session["uid"]
+        booking_id = self.add_booking(provider["id"], customer_id, booking_status="Accepted")
+        with database.connect() as db:
+            db.execute("UPDATE bookings SET price=0 WHERE id=?", (booking_id,))
+
+        with patch.dict(os.environ, {"RAZORPAY_KEY_ID": "rzp_test_id", "RAZORPAY_KEY_SECRET": "fake-test-secret"}), \
+                patch("server.payments._gateway_request") as gateway:
+            response = customer.post(
+                f"/sajilo-api/payments/bookings/{booking_id}/order",
+                json={}, headers={"X-CSRF-Token": "payment-csrf"},
+            )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("₹0 price", response.json["error"])
+        gateway.assert_not_called()
+        with database.connect() as db:
+            orders = db.execute(
+                "SELECT COUNT(*) FROM payment_orders WHERE booking_id=?", (booking_id,)
+            ).fetchone()[0]
+        self.assertEqual(orders, 0)
+
     def test_invalid_payment_signature_never_marks_booking_paid(self):
         provider = self.post().json
         customer = self.make_customer_client("invalid-payer@example.test")

@@ -112,8 +112,10 @@ table.bt{border-collapse:collapse;width:100%;min-width:1100px;font-size:.9rem}
 
 .call-pill{display:inline-flex;align-items:center;gap:6px;background:var(--gold);color:var(--red-d);font-weight:700;text-decoration:none;padding:8px 14px;border-radius:999px;margin-left:auto}
 .call-pill:hover{background:#fff}
+.whatsapp-pill{display:inline-flex;align-items:center;gap:6px;background:#25d366;color:#123b28;font-weight:700;text-decoration:none;padding:8px 12px;border-radius:999px;white-space:nowrap}
+.whatsapp-pill:hover{background:#d8ffe5}
 .nav a.callnav{display:none}
-@media(max-width:760px){.call-pill{padding:8px 10px;font-size:.9rem}.brand-name{font-size:1.7rem}.nav a.callnav{display:flex;background:var(--gold);color:var(--red-d);justify-content:center}}
+@media(max-width:760px){.call-pill{display:none}.whatsapp-pill{padding:8px 10px;font-size:.9rem;margin-left:auto}.brand-name{font-size:1.7rem}.nav a.callnav{display:flex;background:var(--gold);color:var(--red-d);justify-content:center}}
 .support-grid{display:grid;grid-template-columns:1fr 1.2fr;gap:36px;align-items:start}
 @media(max-width:800px){.support-grid{grid-template-columns:1fr}}
 .call-card{display:flex;align-items:center;gap:14px;background:var(--red);color:#fff;text-decoration:none;border:2px solid var(--ink);border-radius:var(--r);padding:14px 18px;box-shadow:5px 5px 0 var(--ink);margin:18px 0}

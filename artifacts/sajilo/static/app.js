@@ -1,5 +1,6 @@
 (() => {
 const API = "/sajilo-api";
+const WA = "https://wa.me/919641272924";
 const S = { user: null, csrf: "", categories: [], locations: [], categoriesFull: false };
 const $ = (s, r = document) => r.querySelector(s);
 const app = $("#app");
@@ -332,7 +333,7 @@ function authPage(role, mode) {
 
 function resetPage(role) {
   const back = role === "provider" ? "/provider/login" : "/login";
-  show(`<div class="auth card" style="padding:28px"><h1 style="font-size:2rem">Reset password</h1><div class="note">Enter your mobile number and tap <strong>Send code on WhatsApp</strong>. The 6-digit code is valid for 10 minutes. Not received? Message Sajilo admin on WhatsApp: <a href="https://wa.me/917407100175" target="_blank" rel="noopener">+91 74071 00175</a>.</div><div id="msg"></div>
+  show(`<div class="auth card" style="padding:28px"><h1 style="font-size:2rem">Reset password</h1><div class="note">Enter your mobile number and tap <strong>Send code on WhatsApp</strong>. The 6-digit code is valid for 10 minutes. Not received? Message Sajilo admin on WhatsApp: <a href="${WA}" target="_blank" rel="noopener noreferrer">+91 96412 72924</a>.</div><div id="msg"></div>
   <form id="rf"><div class="field"><label for="ri">Mobile number or email</label><input id="ri" required autocomplete="username"></div><button type="button" class="btn alt" id="sendcode" style="margin-bottom:14px">Send code on WhatsApp</button><div class="field"><label for="rc">Reset code</label><input id="rc" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div><div class="field"><label for="rp">New password (min 8 characters)</label><input id="rp" type="password" autocomplete="new-password" required></div><button class="btn" style="width:100%">Change password</button></form><p style="margin-bottom:0"><a href="${back}" data-link>Back to log in</a></p></div>`);
   $("#sendcode").onclick = async (e) => {
     const id = $("#ri").value.trim(); if (!id) return toast("Enter your mobile number first."); if (busy) return; busy = true; const b = e.currentTarget; b.disabled = true;
@@ -436,8 +437,12 @@ window.addEventListener("focus", () => { refreshSession().finally(() => refreshe
 
 const custExtra = (b) => {
   const cancelBtn = ["Pending", "Approved", "Accepted"].includes(b.status) ? `<div class="actions" style="margin-top:10px"><button class="btn danger sm" data-cancel="${b.id}">Cancel booking</button></div>` : "";
-  const payment = b.payment_status !== "Paid" && b.price_set && ["Approved", "Accepted", "Completed"].includes(b.status)
-    ? `<div class="actions" style="margin-top:10px"><button class="btn gold sm" data-pay-booking="${b.id}">Pay ${inr(b.price)} online</button></div>` : "";
+  const canPay = b.payment_status !== "Paid" && b.price_set && ["Approved", "Accepted", "Completed"].includes(b.status);
+  const payment = canPay
+    ? Number(b.price) >= 1
+      ? `<div class="actions" style="margin-top:10px"><button class="btn gold sm" data-pay-booking="${b.id}">Pay ${inr(b.price)} online</button></div>`
+      : `<p class="muted" role="status">No online payment is due for this ₹0 booking. Contact Sajilo if the amount is incorrect.</p>`
+    : "";
   if (b.completion_code && ["Approved", "Accepted"].includes(b.status)) return payment + `<div class="note" style="margin-top:10px">Completion code: <strong style="font-size:1.4rem;letter-spacing:.2em">${esc(b.completion_code)}</strong><br><small>Give this code to your provider only after the work is finished. The job is marked complete when they enter it.</small></div>` + cancelBtn;
   if (cancelBtn) return payment + cancelBtn;
   if (b.status !== "Completed") return payment;
@@ -473,7 +478,7 @@ async function providerDash() {
     <p style="margin:0 0 8px">${me.membership_active ? `<span class="badge s-Completed">Active</span> ${esc(me.membership_plan)} plan, valid till <strong>${esc(me.membership_expires)}</strong>.` : me.membership_expires ? `<span class="badge s-Cancelled">Expired</span> Your membership ended on <strong>${esc(me.membership_expires)}</strong>.` : "You are not a member yet."}</p>
     ${fees.monthly || fees.annual ? `<p class="muted" style="margin:0 0 10px">Plans: ${[fees.monthly ? `Monthly ${inr(fees.monthly)}` : "", fees.annual ? `Annual ${inr(fees.annual)}` : ""].filter(Boolean).join(" &middot; ")}. Pay securely online or contact Sajilo for cash/UPI.</p>
     <div class="actions">${fees.monthly ? `<button class="btn alt sm" data-pay-membership="monthly">Pay monthly online</button>` : ""}${fees.annual ? `<button class="btn alt sm" data-pay-membership="annual">Pay annual online</button>` : ""}</div>
-    <a class="btn alt sm" target="_blank" rel="noopener" href="https://wa.me/917407100175?text=${encodeURIComponent("Hello Sajilo, I want to take the provider membership. Name: " + S.user.name)}"><i data-lucide="message-circle"></i> Ask on WhatsApp</a>` : `<p class="muted" style="margin:0">Membership plans will be announced soon.</p>`}</section>
+    <a class="btn alt sm" target="_blank" rel="noopener noreferrer" href="${WA}?text=${encodeURIComponent("Hello Sajilo, I want to take the provider membership. Name: " + S.user.name)}"><i data-lucide="message-circle"></i> Ask on WhatsApp</a>` : `<p class="muted" style="margin:0">Membership plans will be announced soon.</p>`}</section>
     <section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">My photos</h2><p class="muted" style="margin:0 0 12px">Customers see your profile photo and up to 6 photos of your work on the Services page.</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">${me.profile_photo ? `<img src="${photoUrl(me.profile_photo)}" alt="Your profile photo" width="72" height="72" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : ""}<label class="btn alt sm" style="cursor:pointer"><i data-lucide="user-round"></i> ${me.profile_photo ? "Change" : "Add"} profile photo<input type="file" accept="image/png,image/jpeg,image/webp" data-ph="profile" hidden></label>
     <label class="btn alt sm" style="cursor:pointer"><i data-lucide="image-plus"></i> Add work photo<input type="file" accept="image/png,image/jpeg,image/webp" data-ph="work" hidden></label></div>
