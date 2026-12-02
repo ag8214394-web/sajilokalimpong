@@ -24,6 +24,7 @@ def create_app():
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("SAJILO_ENV") == "production",
         PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+        SESSION_REFRESH_EACH_REQUEST=True,
         MAX_CONTENT_LENGTH=32 * 1024,
         DUMMY_PASSWORD_HASH=generate_password_hash(os.urandom(32).hex()),
     )
