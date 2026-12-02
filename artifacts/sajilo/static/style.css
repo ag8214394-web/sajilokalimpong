@@ -93,6 +93,14 @@ input:focus,select:focus,textarea:focus{border-color:var(--red);outline:none;box
 .skel{height:110px;border-radius:16px;background:linear-gradient(90deg,#efe3cc,#f9f1e0,#efe3cc);background-size:200% 100%;animation:sh 1.2s infinite}
 @keyframes sh{to{background-position:-200% 0}}
 .site-footer{background:var(--ink);color:#e9dcc3;padding:28px 0;margin-top:40px}
+.payment-trust{max-width:1140px;margin:0 auto 18px;padding:0 20px 18px;border-bottom:1px solid #ffffff30;display:flex;align-items:center;justify-content:space-between;gap:14px 24px;flex-wrap:wrap}
+.payment-trust-title{margin:0;display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-weight:700}
+.razorpay-brand{display:inline-flex;align-items:center;gap:5px;color:#fff;text-decoration:none;font-size:1.15rem;font-weight:800;letter-spacing:-.02em}
+.razorpay-brand:hover{color:#d8eaff}
+.razorpay-brand svg{width:22px;height:22px;color:#3395ff}
+.security-badges{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.security-badge{display:inline-flex;align-items:center;gap:6px;border:1px solid #ffffff50;border-radius:999px;padding:6px 10px;color:#f1e9dc;font-size:.84rem;line-height:1.2}
+.security-badge svg{width:16px;height:16px;flex:0 0 auto;color:#9fe3b5}
 .foot{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
 .foot p{margin:4px 0 0}.foot-links{display:flex;gap:18px;flex-wrap:wrap}.foot-links a{color:var(--gold)}
 dialog{border:3px solid var(--ink);border-radius:16px;background:var(--card);padding:24px;max-width:420px;box-shadow:8px 8px 0 var(--ink)}
