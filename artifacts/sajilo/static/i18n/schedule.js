@@ -154,4 +154,10 @@ SajiloI18n.add("schedule", {
   "This job is no longer available. Sharing ended.": ["यह काम अब उपलब्ध नहीं। साझा समाप्त।", "यो काम अब उपलब्ध छैन। साझा सकियो।"],
   "Sharing ended for this job. Start it again only if it is still Accepted.": ["इस काम का साझा समाप्त। केवल तभी फिर शुरू करें जब यह अब भी स्वीकार किया हो।", "यो कामको साझा सकियो। अझै स्वीकार अवस्थामा भए मात्र फेरि सुरु गर्नुहोस्।"],
   "This browser could not start location sharing. Call or message the customer instead.": ["यह ब्राउज़र स्थान साझा शुरू नहीं कर सका। ग्राहक को कॉल या संदेश करें।", "यो ब्राउजरले स्थान साझा सुरु गर्न सकेन। ग्राहकलाई फोन वा सन्देश गर्नुहोस्।"],
+  "Available times could not load: {error}": ["उपलब्ध समय लोड नहीं हुआ: {error}", "उपलब्ध समय लोड भएन: {error}"],
+  "Live location could not load: {error}": ["लाइव स्थान लोड नहीं हुआ: {error}", "लाइभ स्थान लोड भएन: {error}"],
+  "Could not send your latest location: {error} Will retry with the next GPS reading.": ["आपका नवीनतम स्थान नहीं भेजा जा सका: {error}। अगले GPS अपडेट पर फिर कोशिश होगी।", "तपाईंको पछिल्लो स्थान पठाउन सकिएन: {error}। अर्को GPS अपडेटमा फेरि प्रयास हुनेछ।"],
+  "Sharing stopped on this device, but the server could not be told: {error}": ["इस डिवाइस पर साझा करना रुका, लेकिन सर्वर को सूचना नहीं दे सके: {error}", "यो उपकरणमा साझा रोकियो, तर सर्भरलाई जानकारी दिन सकिएन: {error}"],
+  "Last sent {time} IST": ["आखिरी बार {time} IST पर भेजा", "अन्तिमपटक {time} IST मा पठाइयो"],
+  "sharing ends by {time} IST": ["साझा {time} IST तक बंद हो जाएगा", "साझा {time} IST सम्ममा बन्द हुनेछ"],
 });

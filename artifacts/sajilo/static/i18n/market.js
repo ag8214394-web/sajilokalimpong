@@ -104,4 +104,8 @@ SajiloI18n.add("market", {
   "Refund amounts, fees and timelines are not published. Before paying, and after any cancellation, message the Sajilo team on WhatsApp with your booking reference and payment ID so they can tell you whether a refund applies, how much and when.": ["रिफ़ंड राशि, शुल्क और समय-सीमा प्रकाशित नहीं हैं। भुगतान से पहले और किसी भी रद्दीकरण के बाद, बुकिंग संदर्भ और पेमेंट ID के साथ Sajilo टीम को WhatsApp करें ताकि वे बता सकें कि रिफ़ंड लागू है या नहीं, कितना और कब।", "फिर्ता रकम, शुल्क र समयसीमा प्रकाशित छैनन्। भुक्तानी अघि र रद्द गरेपछि, बुकिङ सन्दर्भ र भुक्तानी ID सहित Sajilo टोलीलाई WhatsApp गर्नुहोस्; फिर्ता लागू हुन्छ कि, कति र कहिले, उनीहरूले भन्नेछन्।"],
   "Who can see my details?": ["मेरे विवरण कौन देख सकता है?", "मेरो विवरण कसले हेर्न सक्छ?"],
   "Your name, phone, address and pin are visible to the Sajilo owner and the approved provider assigned to your booking.": ["आपका नाम, फ़ोन, पता और पिन Sajilo मालिक और आपकी बुकिंग के लिए सौंपे गए स्वीकृत प्रदाता को दिखते हैं।", "तपाईंको नाम, फोन, ठेगाना र पिन Sajilo मालिक र तपाईंको बुकिङमा तोकिएका स्वीकृत प्रदायकले देख्छन्।"],
+  "{n} years experience": ["{n} वर्ष का अनुभव", "{n} वर्षको अनुभव"],
+  "{n} completed-job reviews": ["पूरे किए गए कामों की {n} समीक्षाएँ", "सम्पन्न कामका {n} समीक्षा"],
+  "Work by {name}": ["{name} का काम", "{name} को काम"],
+  "No longer available": ["अब उपलब्ध नहीं", "अब उपलब्ध छैन"],
 });

@@ -42,20 +42,27 @@
   function applyStatic(root) {
     (root || document).querySelectorAll("[data-i18n]").forEach(function (el) {
       if (el.dataset.i18nSrc == null) el.dataset.i18nSrc = el.getAttribute("data-i18n") || el.textContent.trim();
-      el.textContent = TU(el.dataset.i18nSrc); el.setAttribute("lang", lang);
+      el.textContent = T(el.dataset.i18nSrc); el.setAttribute("lang", active());
     });
     (root || document).querySelectorAll("[data-i18n-html]").forEach(function (el) {
       // Catalog HTML is authored in this repository (static fragments), never user content.
       if (el.dataset.i18nSrc == null) el.dataset.i18nSrc = el.getAttribute("data-i18n-html");
       var key = el.dataset.i18nSrc;
       if (el.dataset.i18nEn == null) el.dataset.i18nEn = el.innerHTML;
-      el.innerHTML = lang === "en" ? el.dataset.i18nEn : TU(key); el.setAttribute("lang", lang);
+      // Keep the detailed privacy clauses in their English source until a full,
+      // reviewed legal translation exists; never erase them for a missing key.
+      if (key.indexOf("privacy.") === 0 && lang !== "en") {
+        el.innerHTML = el.dataset.i18nEn; el.setAttribute("lang", "en");
+      } else {
+        el.innerHTML = active() === "en" ? el.dataset.i18nEn : T(key);
+        el.setAttribute("lang", active());
+      }
     });
     (root || document).querySelectorAll("[data-i18n-attr]").forEach(function (el) {
       el.getAttribute("data-i18n-attr").split(",").forEach(function (a) {
         a = a.trim(); var store = "data-i18n-orig-" + a;
         if (!el.hasAttribute(store)) el.setAttribute(store, el.getAttribute(a) || "");
-        el.setAttribute(a, TU(el.getAttribute(store)));
+       el.setAttribute(a, T(el.getAttribute(store)));
       });
     });
     syncSwitches();
@@ -71,8 +78,8 @@
     lang = l;
     if (persist !== false) { try { localStorage.setItem(KEY, l); } catch (e) {} }
     document.documentElement.lang = held || l;
-    applyStatic(document);
     subs.forEach(function (f) { try { f(l); } catch (e) { if (window.console) console.error(e); } });
+    applyStatic(document);
     return true;
   }
   document.addEventListener("click", function (e) {

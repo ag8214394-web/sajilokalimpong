@@ -65,10 +65,10 @@ window.SajiloSchedule = function (core) {
       if (slots.length) h += `<div class="slot-grid" role="radiogroup" aria-label="${T("Available times")}">${slots.map((s) => {
         const ok = s.available && Number(s.remaining) > 0;
         const rem = Number(s.remaining);
-        return `<label class="slot ${ok ? "" : "off"}"><input type="radio" name="slot" value="${esc(s.id)}" ${ok ? "" : "disabled"}><span class="slot-t">${esc(timeIST(s.start_at))} – ${esc(timeIST(s.end_at))}</span><span class="slot-m">${ok ? (rem === 1 ? T("1 place left") : T("{n} places left", { n: rem })) : (s.reason ? orig(esc(s.reason), { noTag: true }) : T("Unavailable"))}</span><span class="slot-p">${s.provider_name ? esc(s.provider_name) : T("Any approved provider")}</span></label>`;
+        return `<label class="slot ${ok ? "" : "off"}"><input type="radio" name="slot" value="${esc(s.id)}" ${ok ? "" : "disabled"}><span class="slot-t">${esc(timeIST(s.start_at))} – ${esc(timeIST(s.end_at))}</span><span class="slot-m">${ok ? (rem === 1 ? T("1 place left") : T("{n} places left", { n: rem })) : (s.reason ? orig(esc(s.reason), { noTag: true }) : T("Unavailable"))}</span><span class="slot-p">${s.provider_name ? orig(esc(s.provider_name), { noTag: true }) : T("Any approved provider")}</span></label>`;
       }).join("")}</div>`;
       if (!open.length) {
-        h += `<div class="slot-none" role="status"><p><i data-lucide="calendar-off"></i> ${esc(data.reason || T("There are no open times on this date."))}</p>`;
+        h += `<div class="slot-none" role="status"><p><i data-lucide="calendar-off"></i> ${data.reason ? orig(esc(data.reason), { noTag: true }) : T("There are no open times on this date.")}</p>`;
         if (data.next_available_date) h += `<button type="button" class="btn alt sm" id="slotNext"><i data-lucide="calendar-arrow-up"></i> Check ${esc(dayLabel(data.next_available_date))}, the next open date</button>`;
         else h += alertOffer();
         h += `</div>`;
@@ -123,10 +123,10 @@ window.SajiloSchedule = function (core) {
     show(`<div class="wrap page-head"><p class="eyebrow" style="color:var(--red)">${T("In-app only")}</p><h1 style="font-size:clamp(2rem,5vw,3.2rem)">${T("Alerts")}</h1><p class="muted lead-sm">${T("When a time opens for something you asked about, it appears here. Alerts are not reservations: open the booking form to see what is free right now.")}</p></div>
     <div class="wrap alerts-grid">
       <section aria-labelledby="an-h"><h2 id="an-h" style="font-size:1.5rem">Notifications ${unread ? `<span class="count-pill">${unread} new</span>` : ""}</h2>
-      ${notes.length ? `<ul class="note-list">${notes.map((n) => `<li class="card note-item ${n.read ? "" : "unread"}"><div class="ni-top"><span class="ni-dot" aria-hidden="true"></span><p>${esc(n.message)}</p></div><p class="muted ni-time">${esc(fmt(n.created_at))} IST${n.read ? " · Read" : ""}</p><div class="actions"><a class="btn sm" href="${bookHref(n)}" data-link><i data-lucide="calendar-search"></i> ${T("Check open times")}</a>${n.read ? "" : `<button type="button" class="btn alt sm" data-read="${n.id}">${T("Mark as read")}</button>`}</div></li>`).join("")}</ul>`
+      ${notes.length ? `<ul class="note-list">${notes.map((n) => `<li class="card note-item ${n.read ? "" : "unread"}"><div class="ni-top"><span class="ni-dot" aria-hidden="true"></span><p>${esc(TM(n.message))}</p></div><p class="muted ni-time">${esc(fmt(n.created_at))} IST${n.read ? " · " + T("Read") : ""}</p><div class="actions"><a class="btn sm" href="${bookHref(n)}" data-link><i data-lucide="calendar-search"></i> ${T("Check open times")}</a>${n.read ? "" : `<button type="button" class="btn alt sm" data-read="${n.id}">${T("Mark as read")}</button>`}</div></li>`).join("")}</ul>`
         : `<div class="empty"><div class="ico"><i data-lucide="bell"></i></div><h3>${T("No alerts yet")}</h3><p>${T("If a service has no open times, tick the alert box on the booking form. We will note it here when times open.")}</p><a class="btn alt sm" href="/book" data-link>${T("Book a job")}</a></div>`}</section>
       <section aria-labelledby="as-h"><h2 id="as-h" style="font-size:1.5rem">${T("Watching")}</h2>
-      ${subs.length ? `<ul class="sub-list">${subs.map((s) => `<li class="card sub-item"><div><strong>${esc(s.category_name)}</strong><br><span class="muted">${s.provider_name ? esc(s.provider_name) : T("Any approved provider")}</span> ${s.active ? `<span class="badge s-Approved">${T("Active")}</span>` : `<span class="badge">${T("Done")}</span>`}</div><button type="button" class="btn alt sm" data-unsub="${s.id}" aria-label="Stop alerts for ${esc(s.category_name)}">${T("Stop")}</button></li>`).join("")}</ul>`
+      ${subs.length ? `<ul class="sub-list">${subs.map((s) => `<li class="card sub-item"><div><strong>${orig(esc(s.category_name), { noTag: true })}</strong><br><span class="muted">${s.provider_name ? orig(esc(s.provider_name), { noTag: true }) : T("Any approved provider")}</span> ${s.active ? `<span class="badge s-Approved">${T("Active")}</span>` : `<span class="badge">${T("Done")}</span>`}</div><button type="button" class="btn alt sm" data-unsub="${s.id}" aria-label="${T("Stop alerts for {name}", { name: esc(s.category_name) })}">${T("Stop")}</button></li>`).join("")}</ul>`
         : `<div class="empty slim"><div class="ico"><i data-lucide="bell-off"></i></div><p>${T("You are not watching any service.")}</p></div>`}</section>
     </div>`);
     const act = async (b, fn, msg) => {
@@ -152,7 +152,7 @@ window.SajiloSchedule = function (core) {
     try { d = await api("/scheduling/manage"); }
     catch (e) {
       if (!alive(t)) return;
-      return show(`<div class="wrap section"><div class="empty"><div class="ico"><i data-lucide="calendar-x"></i></div><h2>${T("Schedule did not load")}</h2><p>${esc(e.message)}</p><div class="actions" style="justify-content:center"><button class="btn" id="schRetry">${T("Try again")}</button>${u.role === "admin" ? ownerPortal.replace('class="btn"', 'class="btn alt"') : ""}</div></div></div>`), ($("#schRetry").onclick = schedulePage);
+      return show(`<div class="wrap section"><div class="empty"><div class="ico"><i data-lucide="calendar-x"></i></div><h2>${T("Schedule did not load")}</h2><p>${esc(TM(e.message))}</p><div class="actions" style="justify-content:center"><button class="btn" id="schRetry">${T("Try again")}</button>${u.role === "admin" ? ownerPortal.replace('class="btn"', 'class="btn alt"') : ""}</div></div></div>`), ($("#schRetry").onclick = schedulePage);
     }
     if (!alive(t)) return;
     M = d; renderManage(t);

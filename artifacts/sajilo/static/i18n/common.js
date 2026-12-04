@@ -118,4 +118,17 @@ SajiloI18n.add("common", {
 });
 SajiloI18n.add("common-lang", {
   "Language changed. This screen keeps your entries; other screens will use the new language.": ["भाषा बदल गई। यह स्क्रीन आपकी भरी जानकारी रखती है; बाकी स्क्रीन नई भाषा में दिखेंगी।", "भाषा बदलियो। यो स्क्रिनले तपाईंले भरेको जानकारी राख्छ; अरू स्क्रिन नयाँ भाषामा देखिनेछन्।"],
+  "Stop alerts for {name}": ["{name} के अलर्ट बंद करें", "{name} का सूचना बन्द गर्नुहोस्"],
+  "Something went wrong ({status}).": ["कुछ गड़बड़ हुई ({status})।", "केही समस्या भयो ({status})।"],
+  "Book": ["बुक करें", "बुक गर्नुहोस्"],
+  "chose to share this business number with customers.": ["ने ग्राहकों के साथ यह व्यावसायिक नंबर साझा करने का विकल्प चुना है।", "ले ग्राहकसँग यो व्यवसायिक नम्बर साझा गर्ने विकल्प रोज्नुभएको छ।"],
+  "Change profile photo": ["प्रोफ़ाइल फ़ोटो बदलें", "प्रोफाइल फोटो बदल्नुहोस्"],
+  "Add profile photo": ["प्रोफ़ाइल फ़ोटो जोड़ें", "प्रोफाइल फोटो थप्नुहोस्"],
+  "Your profile photo": ["आपकी प्रोफ़ाइल फ़ोटो", "तपाईंको प्रोफाइल फोटो"],
+  "Your work photo": ["आपके काम की फ़ोटो", "तपाईंको कामको फोटो"],
+  "Total value": ["कुल मूल्य", "कुल मूल्य"],
+  "Active jobs": ["सक्रिय काम", "सक्रिय काम"],
+  "{n} jobs completed": ["{n} काम पूरे हुए", "{n} काम सम्पन्न"],
+  "Customer location for {reference}": ["बुकिंग {reference} के लिए ग्राहक का स्थान", "बुकिङ {reference} को ग्राहकको स्थान"],
+  "Job {status}.": ["काम की स्थिति: {status}।", "कामको स्थिति: {status}।"],
 });
