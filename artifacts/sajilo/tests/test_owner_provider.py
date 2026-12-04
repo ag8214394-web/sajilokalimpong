@@ -393,12 +393,11 @@ class OwnerProviderTests(unittest.TestCase):
 
         with patch.dict(os.environ, {"WHATSAPP_PHONE_NUMBER_ID": "test-phone-id"}), \
                 patch("threading.Thread", InlineThread), \
-                patch("server.whatsapp._identity_headers", return_value={}), \
-                patch("server.whatsapp._audience", return_value="https://connector.example"), \
-                patch("server.whatsapp.urllib.request.urlopen") as urlopen:
-            urlopen.return_value.__enter__.return_value.read.return_value = b'{"messages":[{"id":"wamid.admin-template-test"}]}'
+                patch("server.whatsapp.update_template_ready", return_value=True), \
+                patch("server.whatsapp._connector_request") as connector:
+            connector.return_value = {"messages": [{"id": "wamid.admin-template-test"}]}
             whatsapp.send_update("919876543210", "Booking approved.")
-        sent = json.loads(urlopen.call_args.args[0].data)
+        sent = connector.call_args.kwargs["body"]
         self.assertEqual(sent["template"]["name"], "booking_update_v2")
         self.assertEqual(sent["template"]["language"]["code"], whatsapp.UPDATE_LANGUAGE)
 

@@ -43,6 +43,7 @@ A local service marketplace with customer bookings, owner-approved providers, an
 - Passwords are hashed with Werkzeug scrypt; cookies are signed, HttpOnly and SameSite=Lax, Secure in production.
 - All mutations require the per-session CSRF token.
 - Provider rejection and password changes invalidate prior sessions through auth versions.
+- Send WhatsApp booking updates only after customer opt-in and with an approved template/language. Validate Meta's raw-body signature and configured WABA/sender; store inbound message metadata only, never message bodies or full numbers. Replit's WhatsApp integration owns the Graph API token; keep the Meta App Secret and webhook verification token in Replit Secrets.
 - Owner must replace default credentials before management endpoints are accessible.
 - Only the assigned approved provider can read approved jobs or move Approved → Accepted → Completed.
 - Booking approval requires an approved provider of the matching category.

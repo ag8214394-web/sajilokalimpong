@@ -15,10 +15,11 @@ whatsapp_webhook = Blueprint("whatsapp_webhook", __name__, url_prefix="/sajilo-a
 @whatsapp_webhook.get("/webhook")
 def verify():
     token = os.environ.get("WHATSAPP_WEBHOOK_VERIFY_TOKEN")
-    if not token:
+    if not token or not 32 <= len(token) <= 256:
         raise APIError("WhatsApp webhook verification is not configured.", 503)
-    if (request.args.get("hub.mode") != "subscribe"
-            or not hmac.compare_digest(request.args.get("hub.verify_token", "").encode(), token.encode())):
+    supplied = request.args.get("hub.verify_token", "")
+    if (request.args.get("hub.mode") != "subscribe" or len(supplied) > 256
+            or not hmac.compare_digest(supplied.encode(), token.encode())):
         raise APIError("Webhook verification failed.", 403)
     challenge = request.args.get("hub.challenge", "")
     if not challenge.isascii() or not challenge.isdigit() or len(challenge) > 200:
@@ -29,8 +30,10 @@ def verify():
 @whatsapp_webhook.post("/webhook")
 def receive():
     secret = os.environ.get("WHATSAPP_APP_SECRET")
+    verify_token = os.environ.get("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "")
     sender = os.environ.get("WHATSAPP_PHONE_NUMBER_ID")
-    if not secret or not sender:
+    account = os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID")
+    if not secret or not 32 <= len(verify_token) <= 256 or not sender or not account:
         raise APIError("WhatsApp webhook authentication is not configured.", 503)
     request.max_content_length = 256 * 1024
     raw = request.get_data()
@@ -51,8 +54,7 @@ def receive():
     for entry in entries:
         if not isinstance(entry, dict):
             continue
-        account = os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID")
-        if account and str(entry.get("id")) != account:
+        if str(entry.get("id")) != account:
             continue
         changes = entry.get("changes", [])
         if not isinstance(changes, list):
@@ -66,6 +68,31 @@ def receive():
             metadata = value.get("metadata", {})
             if not isinstance(metadata, dict) or str(metadata.get("phone_number_id")) != sender:
                 continue
+            incoming = value.get("messages", [])
+            if isinstance(incoming, list):
+                for event in incoming:
+                    if not isinstance(event, dict):
+                        continue
+                    mid, origin = event.get("id"), event.get("from")
+                    if (not isinstance(mid, str) or not mid.startswith("wamid.") or len(mid) > 512
+                            or not isinstance(origin, str) or not origin.isascii()
+                            or not origin.isdigit() or not 7 <= len(origin) <= 20):
+                        continue
+                    try:
+                        timestamp = int(event["timestamp"])
+                        if not 0 <= timestamp < 2**63:
+                            continue
+                    except (KeyError, TypeError, ValueError, OverflowError):
+                        continue
+                    kind = event.get("type")
+                    if not isinstance(kind, str) or not kind.isascii():
+                        kind = "other"
+                    kind = kind.lower()[:30]
+                    record_message(
+                        message_id=mid, status="received", recipient=origin, timestamp=timestamp,
+                        source="webhook", direction="inbound", message_type=kind,
+                    )
+                    processed += 1
             statuses = value.get("statuses", [])
             if not isinstance(statuses, list):
                 continue
