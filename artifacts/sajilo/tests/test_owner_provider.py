@@ -48,11 +48,17 @@ class OwnerProviderTests(unittest.TestCase):
 
     def test_guests_are_gated_from_marketplace_pages_and_service_details(self):
         guest = self.app.test_client()
-        for path in ("/", "/services", "/book", "/dashboard", "/provider/dashboard"):
+        for path in ("/", "/home", "/services", "/book", "/dashboard", "/provider/dashboard"):
             with self.subTest(path=path):
                 response = guest.get(path)
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(response.headers["Location"], "/login")
+
+        for path in ("/contact", "/cancellation-refunds"):
+            with self.subTest(public_support_page=path):
+                response = guest.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn(b"From \xe2\x82\xb9", response.data)
 
         for path in ("/sajilo-api/categories", "/sajilo-api/locations", "/sajilo-api/providers",
                      "/sajilo-api/categories/1/image", "/sajilo-api/photos/1"):
@@ -74,6 +80,7 @@ class OwnerProviderTests(unittest.TestCase):
         with customer.session_transaction() as session:
             session.update(uid=customer_id, version=1)
         self.assertEqual(customer.get("/").headers["Location"], "/dashboard")
+        self.assertEqual(customer.get("/home").status_code, 200)
 
     def test_admin_sees_stored_customer_data(self):
         with database.connect() as db:
