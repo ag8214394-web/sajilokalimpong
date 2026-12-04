@@ -11,6 +11,7 @@ A local service marketplace with customer bookings, owner-approved providers, an
 - Customers register with name, email, mobile, password; only authenticated customers may book.
 - Unauthenticated visitors must sign in or create an account before viewing the marketplace, service pricing, provider profiles or photos. Successful customer/provider login opens that role's dashboard.
 - Providers apply separately and may sign in only after owner approval.
+- Government-ID proof is required only for provider applications. Customers must not be asked to upload identity documents.
 - Owner portal is `/owner-admin`, never linked from public navigation.
 - Initial owner username is `admin`; the user requested the default password `ChangeMe123`. It must be replaced at first login before any management access.
 - Leaflet/OpenStreetMap for interactive pins, Google Maps links for live provider navigation; no API key required.
