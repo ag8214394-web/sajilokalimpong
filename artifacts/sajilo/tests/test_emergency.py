@@ -52,6 +52,15 @@ class EmergencyTests(unittest.TestCase):
         self.assertNotIn('action="/sajilo-api/bookings', html)
         self.assertNotIn('href="/owner-admin"', html)
 
+    def test_language_preferences_do_not_change_canonical_security_errors(self):
+        # Localized display must not break the JS CSRF-refresh protocol.
+        for language in ("hi", "ne", "en"):
+            guest = self.app.test_client()
+            r = guest.post("/sajilo-api/auth/login", json={},
+                           headers={"Accept-Language": language})
+            self.assertEqual(r.status_code, 403)
+            self.assertEqual(r.json["error"], "Your session expired. Refresh the page and try again.")
+
 
 if __name__ == "__main__":
     unittest.main()

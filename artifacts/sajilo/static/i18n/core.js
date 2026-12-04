@@ -7,7 +7,7 @@
   var NAMES = { en: "English", hi: "हिन्दी", ne: "नेपाली" };
   var FALLBACK = { hi: "[अंग्रेज़ी]", ne: "[अंग्रेजी]" };
   var CAT = Object.create(null), FEATURES = Object.create(null), missing = new Set(), subs = [];
-  var lang = "en", forced = false;
+  var lang = "en", forced = false, held = null;
   try { var saved = localStorage.getItem(KEY); if (LANGS.indexOf(saved) >= 0) lang = saved; } catch (e) {}
   document.documentElement.lang = lang;
 
@@ -26,12 +26,12 @@
     return fill(t, v);
   }
   /* UI text in the page language (English while an English-only owner surface is open). */
-  function T(key, v) { return translateIn(forced ? "en" : lang, key, v); }
+  function T(key, v) { return translateIn(active(), key, v); }
   /* Text always in the visitor's chosen language, e.g. the notice that owner tools are English-only. */
   function TU(key, v) { return translateIn(lang, key, v); }
   /* A system message from the server: catalogued messages are translated, anything else is marked as English. */
-  function TM(msg) { return msg == null || msg === "" ? "" : T(String(msg)); }
-  function active() { return forced ? "en" : lang; }
+  function TM(msg) { if (msg == null || msg === "") return ""; msg = String(msg); return /[\u0900-\u097F]/.test(msg) ? msg : T(msg); }
+  function active() { return held || (forced ? "en" : lang); }
   function locale() { var l = active(); return l === "hi" ? "hi-IN-u-ca-gregory-nu-latn" : l === "ne" ? "ne-IN-u-ca-gregory-nu-latn" : "en-IN"; }
   /* User- or owner-authored text. Caller passes already-escaped HTML. Never translated. */
   function orig(html, opts) {
@@ -42,14 +42,14 @@
   function applyStatic(root) {
     (root || document).querySelectorAll("[data-i18n]").forEach(function (el) {
       if (el.dataset.i18nSrc == null) el.dataset.i18nSrc = el.getAttribute("data-i18n") || el.textContent.trim();
-      el.textContent = TU(el.dataset.i18nSrc);
+      el.textContent = TU(el.dataset.i18nSrc); el.setAttribute("lang", lang);
     });
     (root || document).querySelectorAll("[data-i18n-html]").forEach(function (el) {
       // Catalog HTML is authored in this repository (static fragments), never user content.
       if (el.dataset.i18nSrc == null) el.dataset.i18nSrc = el.getAttribute("data-i18n-html");
       var key = el.dataset.i18nSrc;
       if (el.dataset.i18nEn == null) el.dataset.i18nEn = el.innerHTML;
-      el.innerHTML = lang === "en" ? el.dataset.i18nEn : TU(key);
+      el.innerHTML = lang === "en" ? el.dataset.i18nEn : TU(key); el.setAttribute("lang", lang);
     });
     (root || document).querySelectorAll("[data-i18n-attr]").forEach(function (el) {
       el.getAttribute("data-i18n-attr").split(",").forEach(function (a) {
@@ -70,7 +70,7 @@
     if (LANGS.indexOf(l) < 0 || l === lang) { syncSwitches(); return false; }
     lang = l;
     if (persist !== false) { try { localStorage.setItem(KEY, l); } catch (e) {} }
-    document.documentElement.lang = l;
+    document.documentElement.lang = held || l;
     applyStatic(document);
     subs.forEach(function (f) { try { f(l); } catch (e) { if (window.console) console.error(e); } });
     return true;
@@ -88,6 +88,11 @@
     get lang() { return lang; }, get active() { return active(); }, LANGS: LANGS, NAMES: NAMES, missing: missing, features: FEATURES,
     has: function (key) { return !!CAT[key]; },
     setForcedEnglish: function (on) { forced = !!on; },
+    /* Keep the already-rendered screen in the language it was drawn in (an edited form or open
+       dialog is never redrawn on a switch). T() and document lang follow the held language until release(). */
+    hold: function (l) { if (LANGS.indexOf(l) < 0) return; held = l; document.documentElement.lang = l; },
+    release: function () { held = null; document.documentElement.lang = lang; },
+    get held() { return held; },
     get forcedEnglish() { return forced; },
     onChange: function (f) { subs.push(f); },
     /* For tests: list catalog keys lacking a translation in either language. */

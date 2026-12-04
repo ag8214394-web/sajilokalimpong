@@ -1,0 +1,103 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const path = require("node:path");
+const root = path.join(__dirname, "..");
+const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
+
+function load(lang) {
+  const store = { "sajilo.lang": lang };
+  const ctx = { console: { warn() {}, error() {} } };
+  ctx.window = ctx;
+  ctx.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+  ctx.document = { documentElement: {}, readyState: "complete", addEventListener() {}, querySelectorAll: () => [] };
+  ctx.addEventListener = () => {};
+  vm.createContext(ctx);
+  vm.runInContext(read("static/i18n/core.js"), ctx);
+  const keys = [];
+  const add = ctx.SajiloI18n.add;
+  ctx.SajiloI18n.add = (f, e) => { keys.push(...Object.keys(e)); add(f, e); };
+  for (const f of fs.readdirSync(path.join(root, "static/i18n"))) if (f !== "core.js") vm.runInContext(read("static/i18n/" + f), ctx);
+  return { I: ctx.SajiloI18n, keys, doc: ctx.document };
+}
+
+test("saved language sets document lang", () => {
+  const { doc, I } = load("ne");
+  assert.equal(doc.documentElement.lang, "ne");
+  assert.equal(I.lang, "ne");
+});
+
+test("every catalog key has Hindi and Nepali text", () => {
+  const { I, keys } = load("hi");
+  assert.ok(keys.length > 500);
+  assert.deepEqual(I.audit(keys), []);
+});
+
+test("unknown system text shows a visible English fallback marker", () => {
+  const { I } = load("hi");
+  assert.equal(I.T("Some uncatalogued server sentence."), "[अंग्रेज़ी] Some uncatalogued server sentence.");
+  const ne = load("ne").I;
+  assert.match(ne.TM("Another unknown message"), /^\[अंग्रेजी\] /);
+});
+
+test("placeholders fill in translations and English", () => {
+  const { I } = load("hi");
+  assert.match(I.T("From {price}", { price: "₹500" }), /₹500/);
+  assert.equal(load("en").I.T("From {price}", { price: "₹500" }), "From ₹500");
+});
+
+test("orig() never translates user content and marks it", () => {
+  const { I } = load("hi");
+  const html = I.orig("Pending");
+  assert.match(html, /<span class="orig" translate="no"[^>]*>Pending<\/span>/);
+  assert.equal(I.orig(""), "");
+});
+
+test("owner tools force English while chosen language persists", () => {
+  const { I } = load("ne");
+  I.setForcedEnglish(true);
+  assert.equal(I.T("Pending"), "Pending");
+  assert.notEqual(I.TU("Owner tools are shown in English only."), "Owner tools are shown in English only.");
+  I.setForcedEnglish(false);
+  assert.notEqual(I.T("Pending"), "Pending");
+});
+
+test("dates use Gregorian IST locale with Latin digits", () => {
+  const { I } = load("hi");
+  assert.match(I.locale(), /ca-gregory-nu-latn/);
+});
+
+test("no automatic translation or DOM walker", () => {
+  for (const f of fs.readdirSync(path.join(root, "static/i18n"))) {
+    const s = read("static/i18n/" + f);
+    assert.ok(!/new MutationObserver|createTreeWalker|translate\.googleapis|fetch\(|XMLHttpRequest/.test(s), f);
+  }
+});
+
+test("emergency page: server tel links, sources, verified date, no SPA link, no invented numbers", () => {
+  const s = read("templates/emergency.html");
+  assert.match(s, /href="tel:\{\{ c\.number \}\}"/);
+  assert.match(s, /href="tel:\{\{ a\.number \}\}"/);
+  assert.match(s, /\{\{ c\.source_url \}\}/);
+  assert.match(s, /<time datetime="\{\{ verified_on \}\}"/);
+  assert.ok(!s.includes("data-link"));
+  assert.ok(!/tel:(112|101)\b/.test(s));
+  assert.ok(!s.includes("payment_trust_footer"));
+  assert.match(s, /does not dispatch/);
+  assert.match(s, /_lang_switch\.html/);
+});
+
+test("every surface has the language switch", () => {
+  for (const t of ["templates/index.html", "templates/privacy_policy.html", "templates/emergency.html"]) {
+    const s = read(t);
+    assert.ok(s.includes("_lang_switch.html") && s.includes("_i18n_scripts.html"), t);
+  }
+});
+
+test("referral owner-terms accessor and editor binding are unchanged", () => {
+  const s = read("static/referrals.js");
+  assert.match(s, /function ownerTerms\(data\) \{[^\n]*\}/);
+  assert.ok(s.includes("${esc(ownerTerms(d))}</textarea>"));
+  assert.match(read("static/app.js"), /async function startRazorpayPayment\(orderPath, orderBody, afterPaid, o/);
+});

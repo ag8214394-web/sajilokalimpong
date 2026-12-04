@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Emergency numbers, Kalimpong — Sajilo</title>
+  <meta name="description" content="Official police, ambulance and fire numbers for Kalimpong, with their government sources. Sajilo does not dispatch emergency help.">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,900&family=Figtree:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Serif+Devanagari:wght@600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <a class="skip" href="#emergency" data-i18n>Skip to content</a>
+  <header class="site-header">
+    <div class="wrap bar">
+      <a class="brand" href="/" aria-label="Sajilo home" data-i18n-attr="aria-label"><span class="brand-name">Sajilo</span></a>
+      {% include "_lang_switch.html" %}
+    </div>
+  </header>
+  <main id="emergency" class="wrap em-main" tabindex="-1">
+    <p class="eyebrow" style="color:var(--bad)" data-i18n>Kalimpong, West Bengal</p>
+    <h1 data-i18n>Emergency numbers</h1>
+    <p class="lead-sm" data-i18n>In danger right now? Tap a number to open your phone's dialer, then press call yourself.</p>
+    <ul class="em-list" data-testid="list-emergency">
+      {% for c in emergency_contacts %}
+      <li class="em-card" id="em-{{ c.id }}" data-testid="card-emergency-{{ c.id }}">
+        <h2 data-i18n>{{ c.label }}</h2>
+        <a class="em-call" href="tel:{{ c.number }}" data-testid="link-call-{{ c.id }}"><span data-i18n>Call</span> <span translate="no">{{ c.display_number }}</span></a>
+        {% if c.alternatives %}
+        <p class="em-alt"><span data-i18n>Also:</span>
+          {% for a in c.alternatives %}<a href="tel:{{ a.number }}" translate="no" data-testid="link-call-{{ c.id }}-alt-{{ loop.index }}">{{ a.display_number }}</a>{% endfor %}
+        </p>
+        {% endif %}
+        <p class="em-src"><span data-i18n>Official source:</span> <a href="{{ c.source_url }}" target="_blank" rel="noopener noreferrer" translate="no" lang="en">{{ c.source_title }}</a></p>
+      </li>
+      {% endfor %}
+    </ul>
+    <p><span class="em-verified"><span data-i18n>Numbers checked against official sources on</span> <time datetime="{{ verified_on }}" data-testid="text-verified-on">{{ verified_on }}</time></span></p>
+    <section class="em-sep" aria-labelledby="em-not">
+      <h2 id="em-not" data-i18n>What this page is not</h2>
+      <ul>
+        <li data-i18n>Sajilo does not take emergency bookings and does not dispatch police, ambulance or fire services.</li>
+        <li data-i18n>Sajilo does not share your GPS location with emergency services.</li>
+        <li data-i18n>Nothing calls automatically. Your phone's dialer opens and you decide whether to call.</li>
+        <li data-i18n>Numbers can change. If a number does not connect, check the official source link.</li>
+      </ul>
+    </section>
+    <p style="margin-top:24px"><a class="btn alt" href="/" data-i18n>Back to Sajilo</a></p>
+  </main>
+  <footer class="site-footer">
+    <div class="wrap foot"><strong class="brand-name">Sajilo</strong><a href="/privacy-policy" style="color:var(--gold)" data-i18n>Privacy Policy</a></div>
+  </footer>
+  <script>
+    (function () {
+      // Show the verification date in the reader's language; the ISO date stays in datetime.
+      document.addEventListener("DOMContentLoaded", function () {
+        var t = document.querySelector("time[datetime]"); if (!t || !window.SajiloI18n) return;
+        var draw = function () { var d = new Date(t.getAttribute("datetime") + "T12:00:00+05:30"); if (!isNaN(d)) t.textContent = d.toLocaleDateString(SajiloI18n.locale(), { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" }); };
+        draw(); SajiloI18n.onChange(draw);
+      });
+    })();
+  </script>
+  {% include "_i18n_scripts.html" %}
+</body>
+</html>
