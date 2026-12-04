@@ -13,6 +13,7 @@ from server.whatsapp_webhook import whatsapp_webhook
 from server.customer import customer
 from server.scheduling import scheduling
 from server.arrival import arrival, purge_locations, start_retention_worker
+from server.referrals import referrals
 
 
 def create_app():
@@ -43,6 +44,7 @@ def create_app():
     app.register_blueprint(customer)
     app.register_blueprint(scheduling)
     app.register_blueprint(arrival)
+    app.register_blueprint(referrals)
     start_retention_worker()
 
     @app.cli.command("cleanup-customer-photos")
@@ -120,6 +122,8 @@ def create_app():
     @app.get("/favorites")
     @app.get("/schedule")
     @app.get("/alerts")
+    @app.get("/rewards")
+    @app.get("/rewards-settings")
     @app.get("/provider/login")
     @app.get("/provider/register")
     @app.get("/provider/dashboard")

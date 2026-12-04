@@ -5,6 +5,8 @@ from .database import commission_for, get_db, categories, provider_record, BOOKI
 from . import whatsapp
 from .scheduling import reserve, refresh_alerts
 from .arrival import stop_tracking
+from .referrals import process_event
+from . import credits
 from .security import APIError, body, text, phone, phone_key, integer, number, require_role, check_login_limit
 
 marketplace = Blueprint("marketplace", __name__, url_prefix="/sajilo-api")
@@ -300,6 +302,9 @@ def provider_update(booking_id):
                    (status, status, booking_id))
         if status == "Completed":
             db.execute("UPDATE bookings SET commission_percent=? WHERE id=?", (commission_for(db, row["provider_id"]), booking_id))
+        if status == "Cancelled":
+            credits.restore_booking(db, booking_id)
+        process_event(db, booking_id)
         refresh_alerts(db, row["category_id"])
     messages = {"Accepted": "your provider has accepted the job.", "Completed": "the work is marked complete. Please rate it in the app.",
                 "Cancelled": "the provider cancelled this booking. Sajilo will help you."}
@@ -322,6 +327,8 @@ def customer_cancel(booking_id):
         refresh_alerts(db, row["category_id"], False)
         stop_tracking(db, booking_id, "The customer cancelled this booking.")
         db.execute("UPDATE bookings SET status='Cancelled',completion_code=NULL WHERE id=?", (booking_id,))
+        credits.restore_booking(db, booking_id)
+        process_event(db, booking_id)
         refresh_alerts(db, row["category_id"])
     return jsonify(booking_record(booking_id, keep_code=True))
 

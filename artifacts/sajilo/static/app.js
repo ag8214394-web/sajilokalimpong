@@ -43,7 +43,7 @@ async function api(path, opts = {}, csrfRetried = false) {
         return api(path, opts, true);
       }
       S.user = refreshed.user;
-      C.reset();
+      C.reset(); R.reset();
       renderNav();
       if (refreshed.user) await route();
       else forceLogin();
@@ -71,18 +71,26 @@ function loadRazorpayCheckout() {
   });
   return razorpayScriptPromise;
 }
-async function startRazorpayPayment(orderPath, orderBody, afterPaid) {
-  if (busy) return;
+async function startRazorpayPayment(orderPath, orderBody, afterPaid, opts = {}) {
+  if (busy) return "busy";
+  const fail = (m) => (opts.onError ? opts.onError(m) : toast(m));
   busy = true;
   let order;
   try {
     order = await api(orderPath, { method: "POST", body: orderBody });
-    await loadRazorpayCheckout();
   } catch (error) {
-    toast(error.message);
-    busy = false;
-    return;
+    busy = false; fail(error.message); return "error";
   }
+  busy = false;
+  // Fully covered by credits: settled server-side. Never load or open Razorpay.
+  if (order.zero_cash || order.status === "paid") {
+    try { await afterPaid(order); } catch (error) { toast(error.message); }
+    return "paid";
+  }
+  if (!(Number(order.amount) > 0)) { fail("There is no cash amount to charge. Refresh the page to see this booking's status."); return "error"; }
+  if (opts.review && !(await opts.review(order))) return "cancelled";
+  busy = true;
+  try { await loadRazorpayCheckout(); } catch (error) { busy = false; fail(error.message); return "error"; }
   busy = false;
   const checkout = new window.Razorpay({
     key: order.key_id,
@@ -93,6 +101,7 @@ async function startRazorpayPayment(orderPath, orderBody, afterPaid) {
     order_id: order.order_id,
     prefill: order.prefill,
     theme: { color: "#a11f3a" },
+    modal: { ondismiss: () => { if (Number(order.credit_paise) > 0) toast("Payment window closed. Held credits return to your balance within 15 minutes."); } },
     handler: async (response) => {
       if (busy) return;
       busy = true;
@@ -111,8 +120,9 @@ async function startRazorpayPayment(orderPath, orderBody, afterPaid) {
       }
     },
   });
-  checkout.on("payment.failed", () => toast("Payment failed. You can try again."));
+  checkout.on("payment.failed", () => toast("Payment failed. You can try again." + (Number(order.credit_paise) > 0 ? " Any held credits return within 15 minutes." : "")));
   checkout.open();
+  return "checkout";
 }
 async function loadSession() {
   const previousId = S.user?.id ?? null;
@@ -120,7 +130,7 @@ async function loadSession() {
   S.user = j.user; S.csrf = j.csrf;
   if ((S.user?.id ?? null) !== previousId) {
     S.categories = []; S.locations = []; S.categoriesFull = false;
-    C.reset();
+    C.reset(); R.reset();
   }
   renderNav();
 }
@@ -141,7 +151,7 @@ async function refreshSession() {
       return;
     }
     S.user = fresh.user;
-    C.reset();
+    C.reset(); R.reset();
     renderNav();
     refresher = null;
     await route();
@@ -165,9 +175,9 @@ function renderNav() {
   let h = "";
   if (!u) h = a("/login", "Log in") + a("/signup", "Sign up", "cta") + a("/provider/login", "For providers") + a("/contact", "Contact us") + a("/cancellation-refunds", "Cancellation &amp; refunds");
   else {
-    if (u.role === "customer") h = a("/home", "Home") + a("/services", "Services") + a("/book", "Book a job") + a("/dashboard", "My bookings") + a("/alerts", "Alerts") + a("/favorites", "Saved") + a("/profile", "Profile") + a("/contact", "Contact us");
+    if (u.role === "customer") h = a("/home", "Home") + a("/services", "Services") + a("/book", "Book a job") + a("/dashboard", "My bookings") + a("/alerts", "Alerts") + a("/favorites", "Saved") + a("/rewards", "Rewards") + a("/profile", "Profile") + a("/contact", "Contact us");
     if (u.role === "provider") h = a("/services", "Services") + a("/provider/dashboard", "Provider desk") + a("/schedule", "Schedule") + a("/contact", "Contact us");
-    if (u.role === "admin") h = a("/owner-admin", "Manage") + (u.must_change_password ? "" : a("/schedule", "Schedule"));
+    if (u.role === "admin") h = a("/owner-admin", "Manage") + (u.must_change_password ? "" : a("/schedule", "Schedule") + a("/rewards-settings", "Rewards"));
     h += `<button id="logout">Log out</button>`;
   }
   h += `<a href="${TEL}" class="callnav" aria-label="Call Sajilo help line ${PH}"><i data-lucide="phone"></i> ${PH}</a>`;
@@ -177,11 +187,11 @@ function renderNav() {
 function forceLogin() {
   const current = location.pathname;
   const role = S.user?.role;
-  const target = current === "/owner-admin" || (current === "/schedule" && role === "admin") ? "/owner-admin"
+  const target = current === "/owner-admin" || current === "/rewards-settings" || (current === "/schedule" && role === "admin") ? "/owner-admin"
     : current === "/provider/dashboard" || current === "/provider/login" || (current === "/schedule" && role === "provider") ? "/provider/login" : "/login";
   authRedirecting = true;
   S.user = null; S.categories = []; S.locations = []; S.categoriesFull = false; refresher = null;
-  C.reset();
+  C.reset(); R.reset();
   history.replaceState({}, "", target);
   renderNav();
   document.title = target === "/owner-admin" ? "Owner sign in — Sajilo" : target === "/provider/login" ? "Provider login — Sajilo" : "Sign in — Sajilo";
@@ -220,7 +230,7 @@ const cityList = () => `<datalist id="cities">${[...new Set([LOCATION, ...S.loca
 const routes = {
   "/": home, "/home": home, "/contact": contactPage, "/cancellation-refunds": policyPage, "/services": services, "/book": book, "/login": () => authPage("customer", "login"), "/signup": () => authPage("customer", "signup"),
   "/dashboard": dashboard, "/provider/login": () => authPage("provider", "login"), "/provider/register": async () => { await ensureApplicationCategories(); authPage("provider", "signup"); },
-  "/provider/dashboard": providerDash, "/profile": () => C.profilePage(), "/favorites": () => C.favoritesPage(), "/owner-admin": owner, "/schedule": () => SJ.schedulePage(), "/alerts": () => SJ.alertsPage(), "/forgot-password": () => resetPage("customer"), "/provider/forgot-password": () => resetPage("provider"), "/owner-admin/recover": recoverPage,
+  "/provider/dashboard": providerDash, "/profile": () => C.profilePage(), "/favorites": () => C.favoritesPage(), "/owner-admin": owner, "/schedule": () => SJ.schedulePage(), "/alerts": () => SJ.alertsPage(), "/forgot-password": () => resetPage("customer"), "/provider/forgot-password": () => resetPage("provider"), "/owner-admin/recover": recoverPage, "/rewards": () => R.rewardsPage(), "/rewards-settings": () => R.settingsPage(),
 };
 const PUBLIC_AUTH_PAGES = new Set(["/login", "/signup", "/provider/login", "/provider/register", "/forgot-password", "/provider/forgot-password", "/owner-admin", "/owner-admin/recover", "/contact", "/cancellation-refunds"]);
 function dashboardPath(user = S.user) {
@@ -229,7 +239,7 @@ function dashboardPath(user = S.user) {
 async function route() {
   authRedirecting = false;
   refresher = null; $("#nav").classList.remove("open");
-  C.leave();
+  C.leave(); R.leave();
   const p = location.pathname.replace(/\/+$/, "") || "/";
   renderNav();
   if (!S.user && !PUBLIC_AUTH_PAGES.has(p)) {
@@ -243,7 +253,7 @@ async function route() {
   }
   skeleton();
   const f = routes[p];
-  const pageNames = {"/":"Trusted local help in Kalimpong", "/home":"Local help in Kalimpong", "/contact":"Contact us", "/cancellation-refunds":"Cancellation and refunds", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/profile":"My profile", "/favorites":"Saved services and providers", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal", "/schedule":"Schedule", "/alerts":"Alerts"};
+  const pageNames = {"/":"Trusted local help in Kalimpong", "/home":"Local help in Kalimpong", "/contact":"Contact us", "/cancellation-refunds":"Cancellation and refunds", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/profile":"My profile", "/favorites":"Saved services and providers", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal", "/schedule":"Schedule", "/alerts":"Alerts", "/rewards":"Rewards and credits", "/rewards-settings":"Referral rewards settings"};
   document.title = (pageNames[p] || "Page not found") + " — Sajilo";
   if (!f) return show(`<div class="wrap section"><div class="empty"><div class="ico"><i data-lucide="map-pin-off"></i></div><h2>Wrong turn</h2><p>This page does not exist.</p><a class="btn" href="/" data-link>Back home</a></div></div>`);
   try { await f(); } catch (e) { if (!authRedirecting) retry(e.message, route); }
@@ -352,14 +362,15 @@ function authPage(role, mode) {
   <form id="af" novalidate>${signup ? `<div class="field"><label for="name">Full name</label><input id="name" autocomplete="name" required></div><div class="field"><label for="mobile">Mobile number</label><input id="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div>` : ""}
   ${signup ? `<div class="field"><label for="email">Email${prov ? "" : " (optional)"}</label><input id="email" type="email" autocomplete="email" ${prov ? "required" : ""}></div>` : `<div class="field"><label for="email">Mobile number or email</label><input id="email" type="text" autocomplete="username" placeholder="98XXXXXXXX" required></div>`}
   <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="${signup ? "new-password" : "current-password"}" required></div>${extra}
-   ${signup ? `<p class="muted">Read our <a href="/privacy-policy">Privacy Policy</a> to understand how we use your account and service details.</p>` : ""}
+   ${signup && !prov ? R.signupHtml() : ""}${signup ? `<p class="muted">Read our <a href="/privacy-policy">Privacy Policy</a> to understand how we use your account and service details.</p>` : ""}
    <button class="btn" style="width:100%" type="submit">${signup ? (prov ? "Submit application" : "Create account") : "Log in"}</button></form>${signup ? "" : `<p style="margin:12px 0 0"><a href="${prov ? "/provider/forgot-password" : "/forgot-password"}" data-link>Forgot password?</a></p>`}<p style="margin-bottom:0">${alt}</p></div>`);
+  if (signup && !prov) R.bindSignup();
   $("#af").onsubmit = async (e) => {
     e.preventDefault(); if (busy) return; const v = (i) => ($("#" + i) ? $("#" + i).value.trim() : "");
     const btn = e.submitter; busy = true; btn.disabled = true; $("#msg").innerHTML = "";
     try {
       let body;
-      if (signup) { body = { name: v("name"), email: v("email"), mobile: v("mobile"), password: $("#pw").value, role }; if (prov) Object.assign(body, { city: v("city"), category_id: Number(v("cat")), experience: Number(v("exp")), bio: v("bio") }); }
+      if (signup) { body = { name: v("name"), email: v("email"), mobile: v("mobile"), password: $("#pw").value, role }; if (!prov) Object.assign(body, R.signupBody()); if (prov) Object.assign(body, { city: v("city"), category_id: Number(v("cat")), experience: Number(v("exp")), bio: v("bio") }); }
       else body = { identifier: v("email"), password: $("#pw").value, role };
       const r = await api(signup ? "/auth/register" : "/auth/login", { method: "POST", body });
       await loadSession();
@@ -508,12 +519,12 @@ setInterval(() => refresher && !document.hidden && refresher(), 3e4);
 setInterval(() => refreshSession(), 5 * 60 * 1000);
 window.addEventListener("focus", () => { refreshSession().finally(() => refresher && refresher()); });
 
-const custExtra = (b) => {
+const custExtra = (b) => R.breakdown(b, true) + (() => {
   const cancelBtn = ["Pending", "Approved", "Accepted"].includes(b.status) ? `<div class="actions" style="margin-top:10px"><button class="btn danger sm" data-cancel="${b.id}">Cancel booking</button></div>` : "";
   const canPay = b.payment_status !== "Paid" && b.price_set && ["Approved", "Accepted", "Completed"].includes(b.status);
   const payment = canPay
     ? Number(b.price) >= 1
-      ? `<div class="actions" style="margin-top:10px"><button class="btn gold sm" data-pay-booking="${b.id}">Pay ${inr(b.price)} online</button></div><p class="muted" style="margin:6px 0 0"><small>Refund terms are not published. Ask Sajilo on WhatsApp with reference ${esc(b.reference)} before paying.</small></p>`
+      ? `<div class="actions" style="margin-top:10px"><button class="btn gold sm" data-pay-booking="${b.id}" data-ref="${esc(b.reference)}"><i data-lucide="wallet"></i> Review and pay ${inr(b.price)}</button></div><p class="muted" style="margin:6px 0 0"><small>Refund terms are not published. Ask Sajilo on WhatsApp with reference ${esc(b.reference)} before paying.</small></p>`
       : `<p class="muted" role="status">No online payment is due for this ₹0 booking. Contact Sajilo if the amount is incorrect.</p>`
     : "";
   if (b.completion_code && ["Approved", "Accepted"].includes(b.status)) return payment + `<div class="note" style="margin-top:10px">Completion code: <strong style="font-size:1.4rem;letter-spacing:.2em">${esc(b.completion_code)}</strong><br><small>Give this code to your provider only after the work is finished. The job is marked complete when they enter it.</small></div>` + cancelBtn;
@@ -521,7 +532,7 @@ const custExtra = (b) => {
   if (b.status !== "Completed") return payment;
   if (b.rating) return payment + reviewView(b);
   return payment + `<form class="fb-form" data-fb="${b.id}" style="margin-top:10px"><div class="field"><label for="r${b.id}">How was the work?</label><select id="r${b.id}" name="rating" required><option value="">Choose a rating</option>${[5, 4, 3, 2, 1].map((n) => `<option value="${n}">${stars(n)} (${n})</option>`).join("")}</select></div><div class="field"><label for="f${b.id}">Comments (optional)</label><textarea id="f${b.id}" name="feedback" rows="2" maxlength="1000"></textarea></div><button class="btn sm">Send feedback</button></form>`;
-};
+})();
 async function dashboard() {
   if (!S.user || S.user.role !== "customer") return go("/login");
   let sig = "";
@@ -541,7 +552,7 @@ async function dashboard() {
     bindSearch("ds");
     C.bindHist();
     app.querySelectorAll("[data-pay-booking]").forEach((button) => button.onclick = () => {
-      startRazorpayPayment("/payments/bookings/" + button.dataset.payBooking + "/order", {}, async () => { sig = ""; await draw(false); });
+      R.openPay(button.dataset.payBooking, button.dataset.ref || "", async () => { sig = ""; await draw(false); });
     });
     app.querySelectorAll("[data-cancel]").forEach((bt) => bt.onclick = async () => { if (busy || !confirm("Cancel this booking? Cancelling does not automatically issue a refund. If you have paid, contact Sajilo on WhatsApp with your booking reference and payment ID.")) return; busy = true; try { await api("/bookings/" + bt.dataset.cancel + "/cancel", { method: "POST" }); toast("Booking cancelled."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
     app.querySelectorAll("[data-fb]").forEach((f) => f.onsubmit = async (e) => { e.preventDefault(); if (busy) return; const d = Object.fromEntries(new FormData(f)); busy = true; try { await api("/bookings/" + f.dataset.fb + "/feedback", { method: "POST", body: { rating: Number(d.rating), feedback: d.feedback.trim() } }); toast("Thank you for your feedback."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
@@ -617,11 +628,11 @@ async function owner() {
   const fetchAll = async () => { [sum, bks, pvs, cus, onlinePayments, S.categories, fees, comm, waTemplate, waDelivery] = await Promise.all([api("/owner/summary"), api("/bookings"), api("/owner/providers"), api("/owner/customers"), api("/owner/payments"), api("/categories"), api("/owner/membership-fees"), api("/owner/commission"), api("/owner/whatsapp-template"), api("/owner/whatsapp-delivery")]); };
   const ST = ["Pending", "Approved", "Completed", "Cancelled"];
   const bkRow = (b) => {
-    const elig = pvs.filter((p) => p.status === "approved" && p.category_id === b.category_id), locked = b.status === "Completed";
-    return `<tr><td><span class="ref">${esc(b.reference)}</span></td><td><strong>${esc(b.customer_name)}</strong><br><a href="tel:${esc(b.phone)}">${esc(b.phone)}</a></td><td>${esc(b.category_name)}</td><td><label class="sr" for="bpr${b.id}" style="position:absolute;left:-999px">Price for ${esc(b.reference)}</label><input id="bpr${b.id}" type="number" min="0" max="1000000" step="1" style="width:90px" value="${b.price != null ? Number(b.price) : ""}" ${locked ? "disabled" : ""}></td><td>${esc(b.address)}<br>${esc(b.city)}</td><td>${esc(fmt(b.scheduled_at))}</td><td>${esc(b.notes || "-")}</td><td><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}">${Number(b.latitude).toFixed(4)}, ${Number(b.longitude).toFixed(4)}</a></td>
-    <td><span class="badge s-${esc(b.status)}">${esc(b.status)}</span><br><label class="sr" for="bs${b.id}" style="position:absolute;left:-999px">Status for ${esc(b.reference)}</label><select id="bs${b.id}" ${locked ? "disabled" : ""}>${ST.map((s) => `<option ${s === b.status ? "selected" : ""}>${s}</option>`).join("")}${b.status === "Accepted" ? `<option selected>Accepted</option>` : ""}</select></td>
+    const elig = pvs.filter((p) => p.status === "approved" && p.category_id === b.category_id), locked = b.status === "Completed", creditHeld = Number(b.credit_reserved_paise || 0) > 0, creditSettled = Number(b.credit_paid_paise || 0) > 0, priceLock = locked || b.payment_status === "Paid" || creditHeld, gatewayPaid = b.payment_status === "Paid" && ["Credits", "Razorpay"].includes(b.payment_method), noReopen = b.status === "Cancelled" && (creditSettled || Number(b.credit_restored_paise || 0) > 0);
+    return `<tr><td><span class="ref">${esc(b.reference)}</span></td><td><strong>${esc(b.customer_name)}</strong><br><a href="tel:${esc(b.phone)}">${esc(b.phone)}</a></td><td>${esc(b.category_name)}</td><td><label class="sr" for="bpr${b.id}" style="position:absolute;left:-999px">Price for ${esc(b.reference)}</label><input id="bpr${b.id}" type="number" min="0" max="1000000" step="1" style="width:90px" value="${b.price != null ? Number(b.price) : ""}" ${priceLock ? `disabled title="${b.payment_status === "Paid" ? "Paid prices cannot be edited" : creditHeld ? "Credits are on hold for an open checkout" : "Completed"}"` : ""}>${R.breakdown(b, true)}</td><td>${esc(b.address)}<br>${esc(b.city)}</td><td>${esc(fmt(b.scheduled_at))}</td><td>${esc(b.notes || "-")}</td><td><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}">${Number(b.latitude).toFixed(4)}, ${Number(b.longitude).toFixed(4)}</a></td>
+    <td><span class="badge s-${esc(b.status)}">${esc(b.status)}</span>${noReopen ? `<br><small class="muted">Credit-settled; create a new request instead of reopening.</small>` : ""}<br><label class="sr" for="bs${b.id}" style="position:absolute;left:-999px">Status for ${esc(b.reference)}</label><select id="bs${b.id}" ${locked || noReopen ? "disabled" : ""}>${ST.map((s) => `<option ${s === b.status ? "selected" : ""}>${s}</option>`).join("")}${b.status === "Accepted" ? `<option selected>Accepted</option>` : ""}</select></td>
     <td><label class="sr" for="bp${b.id}" style="position:absolute;left:-999px">Provider for ${esc(b.reference)}</label><select id="bp${b.id}" ${locked ? "disabled" : ""}><option value="">Unassigned</option>${elig.map((p) => `<option value="${p.id}" ${p.id === b.provider_id ? "selected" : ""}>${esc(p.name)} (${esc(p.city)})</option>`).join("")}</select>${!elig.length && !locked ? `<br><small class="muted">No approved provider in this category</small>` : ""}</td>
-    <td>${locked ? `<span class="muted">Locked</span>` : `<button class="btn sm" data-save="${b.id}">Save</button>`}${["Approved", "Accepted"].includes(b.status) ? `<br><button class="btn alt sm" style="margin-top:6px" data-code="${b.id}">${b.completion_code ? "New code" : "Issue code"}</button>` : ""}${b.status !== "Cancelled" ? `<br><label class="sr" for="pm${b.id}" style="position:absolute;left:-999px">Payment method</label><select id="pm${b.id}" style="margin-top:6px;width:90px">${["Cash", "UPI", "Other"].map((m) => `<option ${b.payment_method === m ? "selected" : ""}>${m}</option>`).join("")}</select><br><button class="btn ${b.payment_status === "Paid" ? "alt" : "gold"} sm" style="margin-top:4px" data-pay="${b.id}" data-to="${b.payment_status === "Paid" ? "Unpaid" : "Paid"}">${b.payment_status === "Paid" ? "Mark unpaid" : "Mark paid"}</button>` : ""}${b.completion_code ? `<br><small>Code: <strong>${esc(b.completion_code)}</strong></small>` : ""}${b.rating ? `<br><small title="${esc(b.feedback || "")}">${stars(b.rating)}${b.feedback ? " " + esc(b.feedback) : ""}</small>` : ""}</td></tr>`;
+    <td>${locked ? `<span class="muted">Locked</span>` : `<button class="btn sm" data-save="${b.id}">Save</button>`}${["Approved", "Accepted"].includes(b.status) ? `<br><button class="btn alt sm" style="margin-top:6px" data-code="${b.id}">${b.completion_code ? "New code" : "Issue code"}</button>` : ""}${gatewayPaid ? `<br><span class="badge s-Completed" style="margin-top:6px">Paid &middot; ${esc(b.payment_method)}</span>` : b.status !== "Cancelled" ? `<br><label class="sr" for="pm${b.id}" style="position:absolute;left:-999px">Payment method</label><select id="pm${b.id}" style="margin-top:6px;width:90px">${["Cash", "UPI", "Other"].map((m) => `<option ${b.payment_method === m ? "selected" : ""}>${m}</option>`).join("")}</select><br><button class="btn ${b.payment_status === "Paid" ? "alt" : "gold"} sm" style="margin-top:4px" data-pay="${b.id}" data-to="${b.payment_status === "Paid" ? "Unpaid" : "Paid"}">${b.payment_status === "Paid" ? "Mark unpaid" : "Mark paid"}</button>` : ""}${b.completion_code ? `<br><small>Code: <strong>${esc(b.completion_code)}</strong></small>` : ""}${b.rating ? `<br><small title="${esc(b.feedback || "")}">${stars(b.rating)}${b.feedback ? " " + esc(b.feedback) : ""}</small>` : ""}</td></tr>`;
   };
   const bookingsView = () => {
     if (!bks.length) return `<div class="empty"><div class="ico"><i data-lucide="inbox"></i></div><h3>No bookings yet</h3><p>Customer requests will appear here.</p></div>`;
@@ -637,7 +648,7 @@ async function owner() {
   };
   const feeForm = () => `<form class="card" id="feeForm"><h3>Membership fees (&#8377;)</h3><div class="field"><label>Monthly fee<input name="monthly" type="number" min="1" step="1" value="${fees.monthly ?? ""}"></label></div><div class="field"><label>Annual fee<input name="annual" type="number" min="1" step="1" value="${fees.annual ?? ""}"></label></div><p class="muted">Leave blank to hide a plan. Providers can pay online or by cash/UPI; record offline payments using the controls below.</p><button class="btn sm" type="submit">Save fees</button></form><form class="card" id="commForm"><h3>Sajilo commission (%)</h3><div class="field"><label>Default commission on completed jobs<input name="percent" type="number" min="0" max="100" step="0.1" value="${comm.percent}" required></label></div><p class="muted">Applies to jobs completed from now on. Jobs already completed keep their old rate. You can set a different rate for a single provider below.</p><button class="btn sm" type="submit">Save commission</button></form>`;
   const settingsView = () => `<form class="card" id="whatsappTemplateForm"><h2 style="font-size:1.5rem">WhatsApp booking template</h2><p class="muted">Enter the exact approved template name from Meta. The template must already exist in the WhatsApp Business Account connected to Sajilo.</p><div class="field"><label for="whatsapp-template-name">Template name</label><input id="whatsapp-template-name" name="template_name" value="${esc(waTemplate.template_name)}" minlength="1" maxlength="100" pattern="[a-z0-9_]+" autocomplete="off" required><small class="muted">Language: ${esc(waTemplate.language)}. Save the same language in Meta for this template.</small></div><button class="btn sm" type="submit">Save template name</button></form>${deliveryView()}`;
-  const paymentsView = () => onlinePayments.length ? `<p class="muted">Latest 100 online booking and membership payments. Captured payments that could not be applied are marked for owner review; resolve or refund them in Razorpay Dashboard.</p><div class="tbl-wrap" tabindex="0" role="region" aria-label="Online payments"><table class="bt"><thead><tr><th>Time</th><th>Type / reference</th><th>Payer</th><th>Amount</th><th>Status</th><th>Razorpay IDs</th></tr></thead><tbody>${onlinePayments.map((p) => `<tr><td>${esc(fmt(new Date(p.created_at * 1000)))}</td><td>${p.kind === "booking" ? `Booking ${esc(p.booking_reference || "")}` : `${esc(p.membership_plan)} membership`}</td><td>${esc(p.payer_name)}</td><td>${inr(Number(p.amount_paise) / 100)}</td><td><strong>${esc(p.status)}</strong>${p.status === "paid_conflict" ? `<br><small>Owner review required</small>` : ""}</td><td><small style="overflow-wrap:anywhere">${esc(p.razorpay_order_id || "Creating order")}<br>${esc(p.razorpay_payment_id || "")}</small></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><div class="ico"><i data-lucide="credit-card"></i></div><h3>No online payments yet</h3><p>Verified Razorpay booking and membership payments will appear here.</p></div>`;
+  const paymentsView = () => onlinePayments.length ? `<p class="muted">Latest 100 online booking and membership payments. Captured payments that could not be applied are marked for owner review; resolve or refund them in Razorpay Dashboard.</p><div class="tbl-wrap" tabindex="0" role="region" aria-label="Online payments"><table class="bt"><thead><tr><th>Time</th><th>Type / reference</th><th>Payer</th><th>Gross</th><th>Credits</th><th>Cash</th><th>Status</th><th>Razorpay IDs</th></tr></thead><tbody>${onlinePayments.map((p) => `<tr><td>${esc(fmt(new Date(p.created_at * 1000)))}</td><td>${p.kind === "booking" ? `Booking ${esc(p.booking_reference || "")}` : `${esc(p.membership_plan)} membership`}</td><td>${esc(p.payer_name)}</td><td>${p.gross_paise != null ? inr(Number(p.gross_paise) / 100) : "&mdash;"}</td><td>${Number(p.credit_paise) > 0 ? "&minus;" + inr(Number(p.credit_paise) / 100) : "&mdash;"}</td><td>${inr(Number(p.amount_paise) / 100)}</td><td><strong>${esc(p.status)}</strong>${p.status === "paid_conflict" ? `<br><small>Owner review required</small>` : ""}</td><td><small style="overflow-wrap:anywhere">${esc(p.razorpay_order_id || "Creating order")}<br>${esc(p.razorpay_payment_id || "")}</small></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><div class="ico"><i data-lucide="credit-card"></i></div><h3>No online payments yet</h3><p>Verified Razorpay booking and membership payments will appear here.</p></div>`;
   const deliveryView = () => `<section class="card" aria-labelledby="wa-delivery-title"><div class="bk-top"><h2 id="wa-delivery-title" style="font-size:1.5rem">WhatsApp delivery tracking</h2><button class="btn alt sm" id="wa-refresh" type="button">Refresh statuses</button></div>
     <p class="note">${waDelivery.webhook_credentials_configured ? "Webhook credentials are configured. Meta must also verify the callback and subscribe to messages." : "Setup required: securely add WHATSAPP_APP_SECRET and WHATSAPP_WEBHOOK_VERIFY_TOKEN, then configure the Meta callback."}<br>Callback path: <code>/sajilo-api/whatsapp/webhook</code><br>Last signed status callback: ${waDelivery.last_status_received_at ? esc(fmt(new Date(waDelivery.last_status_received_at * 1000))) : "Not received yet"}</p>
     <p class="muted"><strong>Accepted is not delivered.</strong> Sent means Meta sent the message; only Delivered or Read confirms receipt. Unknown means the send result could not be confirmed. Past tests cannot be recovered. This list shows the latest 50 booking notifications and signed status updates; no new message is sent by refreshing.</p>
@@ -699,7 +710,7 @@ async function owner() {
    };
    const draw = () => {
     owner.tab = tab; const tabs = [["bookings", "Bookings"], ["providers", "Providers"], ["customers", "Customers"], ["feedback", "Feedback"], ["payments", "Online payments"], ["categories", "Categories"], ["settings", "Settings"]];
-    show(`<div class="wrap page-head"><div class="bk-top"><h1 style="font-size:clamp(2rem,5vw,3rem)">Owner desk</h1><button class="btn" id="add-provider"><i data-lucide="user-plus"></i> Add Provider</button></div><div class="stats">${[["Total bookings", sum.total_bookings], ["Pending", sum.pending_bookings], ["Completed", sum.completed_bookings], ["Providers to review", sum.pending_providers], ["Approved providers", sum.approved_providers], ["Customers", sum.total_customers], ["Commission earned", inr(sum.commission_earned)], ["Booking payments recorded", inr(bks.filter((b) => b.payment_status === "Paid").reduce((t, b) => t + Number(b.price || 0), 0))], ["Payment due (completed)", inr(bks.filter((b) => b.status === "Completed" && b.payment_status !== "Paid").reduce((t, b) => t + Number(b.price || 0), 0))]].map(([l, n]) => `<div class="stat"><b>${n}</b>${l}</div>`).join("")}</div>
+    show(`<div class="wrap page-head"><div class="bk-top"><h1 style="font-size:clamp(2rem,5vw,3rem)">Owner desk</h1><div class="actions" style="margin:0"><a class="btn alt" href="/rewards-settings" data-link><i data-lucide="gift"></i> Referral rewards</a><button class="btn" id="add-provider"><i data-lucide="user-plus"></i> Add Provider</button></div></div><div class="stats">${[["Total bookings", sum.total_bookings], ["Pending", sum.pending_bookings], ["Completed", sum.completed_bookings], ["Providers to review", sum.pending_providers], ["Approved providers", sum.approved_providers], ["Customers", sum.total_customers], ["Commission earned", inr(sum.commission_earned)], ["Booking payments recorded", inr(bks.filter((b) => b.payment_status === "Paid").reduce((t, b) => t + Number(b.price || 0), 0))], ["Cash recorded (bookings)", inr(bks.reduce((t, b) => t + Number(b.cash_paid_paise || 0), 0) / 100)], ["Credits applied", inr(bks.reduce((t, b) => t + Number(b.credit_paid_paise || 0) - Number(b.credit_restored_paise || 0), 0) / 100)], ["Cash refunded", inr(bks.reduce((t, b) => t + Number(b.payment_refunded_paise || 0), 0) / 100)], ["Payment due (completed)", inr(bks.filter((b) => b.status === "Completed" && b.payment_status !== "Paid").reduce((t, b) => t + Number(b.price || 0), 0))]].map(([l, n]) => `<div class="stat"><b>${n}</b>${l}</div>`).join("")}</div>
     <div class="tabs" role="tablist">${tabs.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" data-tab="${k}">${l}</button>`).join("")}</div><div class="list" id="tv">${tab === "bookings" ? bookingsView() : tab === "providers" ? provView() : tab === "customers" ? custView() : tab === "feedback" ? fbView() : tab === "payments" ? paymentsView() : tab === "categories" ? catView() : settingsView()}</div></div>`);
      $("#add-provider").onclick = addProvider;
      app.querySelectorAll("[data-tab]").forEach((b) => b.onclick = () => { if (dirty && !confirm("Discard unsaved changes?")) return; dirty = false; tab = b.dataset.tab; draw(); });
@@ -802,7 +813,11 @@ async function owner() {
 
 const SJ = window.SajiloSchedule({ S, API, $, app, esc, fmt, api, toast, icons_, show, go, errBox });
 const C = window.SajiloCustomer({
-  schedule: SJ, S, API, WA, $, app, esc, inr, fmt, priceLabel, catIco, api, toast, icons_, show, go, ensureRef, errBox, shrinkImg, waLink, reviewView,
+  payBreakdown: (d) => R.breakdown(d), schedule: SJ, S, API, WA, $, app, esc, inr, fmt, priceLabel, catIco, api, toast, icons_, show, go, ensureRef, errBox, shrinkImg, waLink, reviewView,
+  isBusy: () => busy, setBusy: (v) => { busy = v; },
+});
+const R = window.SajiloReferrals({
+  S, $, app, esc, inr, api, toast, icons_, show, go, errBox, pay: startRazorpayPayment,
   isBusy: () => busy, setBusy: (v) => { busy = v; },
 });
 (async () => { try { await loadSession(); } catch (e) { toast(e.message); } route(); })();
