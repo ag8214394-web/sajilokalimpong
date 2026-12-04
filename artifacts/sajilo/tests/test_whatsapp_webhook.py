@@ -1,11 +1,9 @@
 """Signed webhook and audit tests. Synthetic events only; no external requests."""
 import hashlib
 import hmac
-import io
 import json
 import os
 import unittest
-import urllib.error
 from unittest.mock import patch
 
 import test_owner_provider as fixtures
@@ -21,7 +19,7 @@ class WhatsAppWebhookTests(unittest.TestCase):
         fixtures.OwnerProviderTests.setUp(self)
         env = patch.dict(os.environ, {
             "WHATSAPP_APP_SECRET": "synthetic-test-secret",
-            "WHATSAPP_WEBHOOK_VERIFY_TOKEN": "synthetic-verify-token",
+            "WHATSAPP_WEBHOOK_VERIFY_TOKEN": "synthetic-verify-token-0123456789-abcd",
             "WHATSAPP_PHONE_NUMBER_ID": "test-sender",
             "WHATSAPP_BUSINESS_ACCOUNT_ID": "test-waba",
         })
@@ -52,11 +50,13 @@ class WhatsAppWebhookTests(unittest.TestCase):
     def test_verification_and_missing_secrets_fail_closed(self):
         guest = self.app.test_client()
         path = "/sajilo-api/whatsapp/webhook"
-        args = {"hub.mode": "subscribe", "hub.verify_token": "synthetic-verify-token",
+        args = {"hub.mode": "subscribe", "hub.verify_token": "synthetic-verify-token-0123456789-abcd",
                 "hub.challenge": "12345"}
         self.assertEqual(guest.get(path, query_string=args).text, "12345")
         self.assertEqual(guest.get(path, query_string={**args, "hub.verify_token": "wrong"}).status_code, 403)
         self.assertEqual(guest.get(path, query_string={**args, "hub.challenge": "<script>"}).status_code, 400)
+        with patch.dict(os.environ, {"WHATSAPP_WEBHOOK_VERIFY_TOKEN": "too-short"}):
+            self.assertEqual(guest.get(path, query_string=args).status_code, 503)
         with patch.dict(os.environ, {"WHATSAPP_WEBHOOK_VERIFY_TOKEN": "", "WHATSAPP_APP_SECRET": ""}):
             self.assertEqual(guest.get(path, query_string=args).status_code, 503)
             self.assertEqual(guest.post(path, json=self.payload()).status_code, 503)
@@ -92,13 +92,44 @@ class WhatsAppWebhookTests(unittest.TestCase):
         }]))
         self.assertEqual(response.status_code, 200)
         data = self.messages()
-        self.assertTrue(data["last_status_received_at"])
+        self.assertTrue(data["last_webhook_received_at"])
         row = data["messages"][0]
         self.assertEqual(row["status"], "failed")
         self.assertEqual(row["error_code"], "131026")
         self.assertEqual(row["error_message"], "Synthetic delivery failure")
         self.assertEqual(row["recipient_suffix"], "3456")
         self.assertNotIn("910000123456", json.dumps(data))
+
+    def test_incoming_messages_are_acknowledged_and_store_only_minimal_metadata(self):
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [{"id": "test-waba", "changes": [{"field": "messages", "value": {
+                "metadata": {"phone_number_id": "test-sender"},
+                "messages": [{
+                    "id": "wamid.incoming-test", "from": "910000123456",
+                    "timestamp": "1796000001", "type": "text",
+                    "text": {"body": "Private customer message"},
+                }],
+            }}]}],
+        }
+        response = self.signed(payload)
+        self.assertEqual(response.status_code, 200)
+        data = self.messages()
+        self.assertTrue(data["last_webhook_received_at"])
+        row = next(message for message in data["messages"] if message["id"] == "wamid.incoming-test")
+        self.assertEqual((row["direction"], row["status"], row["message_type"]), ("inbound", "received", "text"))
+        self.assertEqual(row["recipient_suffix"], "3456")
+        self.assertNotIn("Private customer message", json.dumps(data))
+        self.assertNotIn("910000123456", json.dumps(data))
+
+    def test_webhook_requires_the_configured_waba_and_sender(self):
+        guest = self.app.test_client()
+        raw = json.dumps(self.payload()).encode()
+        signature = "sha256=" + hmac.new(b"synthetic-test-secret", raw, hashlib.sha256).hexdigest()
+        with patch.dict(os.environ, {"WHATSAPP_BUSINESS_ACCOUNT_ID": ""}):
+            response = guest.post("/sajilo-api/whatsapp/webhook", data=raw,
+                content_type="application/json", headers={"X-Hub-Signature-256": signature})
+        self.assertEqual(response.status_code, 503)
 
     def test_duplicate_and_out_of_order_statuses_do_not_regress(self):
         for status in ("read", "delivered", "failed", "sent", "read"):
@@ -130,6 +161,11 @@ class WhatsAppWebhookTests(unittest.TestCase):
         self.assertEqual(self.messages()["messages"], [])
 
     def test_delivery_report_is_admin_only(self):
+        report = self.messages()
+        self.assertTrue(report["webhook_credentials_configured"])
+        self.assertIsNone(report["last_webhook_received_at"])
+        self.assertNotIn("synthetic-test-secret", json.dumps(report))
+        self.assertNotIn("synthetic-verify-token-0123456789-abcd", json.dumps(report))
         guest = self.app.test_client()
         self.assertEqual(guest.get("/sajilo-api/owner/whatsapp-delivery").status_code, 401)
         with database.connect() as db:
@@ -142,21 +178,21 @@ class WhatsAppWebhookTests(unittest.TestCase):
     def test_send_results_are_audited_and_failures_do_not_escape(self):
         with patch.object(whatsapp, "update_config", return_value={"template_name": "test", "language": "en_US"}), \
                 patch.object(whatsapp, "update_template_ready", return_value=True), \
-                patch.object(whatsapp, "_identity_headers", return_value={}), \
                 patch("threading.Thread", InlineThread), \
-                patch.object(whatsapp.urllib.request, "urlopen") as urlopen:
-            urlopen.return_value = io.BytesIO(b'{"messages":[{"id":"wamid.send-test"}]}')
+                patch.object(whatsapp, "_connector_request") as connector:
+            connector.return_value = {"messages": [{"id": "wamid.send-test"}]}
             whatsapp.send_update("910000123456", "SJL-00007: test only.")
             row = self.messages()["messages"][0]
             self.assertEqual(row["status"], "accepted")
             self.assertEqual(row["booking_reference"], "SJL-00007")
             self.assertEqual(row["id"], "wamid.send-test")
-            urlopen.side_effect = urllib.error.HTTPError("https://test.invalid", 400, "bad", {},
-                io.BytesIO(b'{"error":{"code":132001,"message":"Template not found"}}'))
+            connector.side_effect = whatsapp.WhatsAppAPIError(400, {
+                "error": {"code": 132001, "message": "Template not found"},
+            })
             whatsapp.send_update("910000123456", "Test only.")
             rows = self.messages()["messages"]
             self.assertTrue(any(r["status"] == "failed" and r["error_code"] == "132001" for r in rows))
-            urlopen.side_effect = TimeoutError("Test timeout")
+            connector.side_effect = TimeoutError("Test timeout")
             whatsapp.send_update("910000123456", "Test only.")
             self.assertTrue(any(r["status"] == "unknown" for r in self.messages()["messages"]))
 

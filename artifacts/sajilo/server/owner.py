@@ -551,9 +551,13 @@ def get_whatsapp_delivery():
     db = get_db()
     row = db.execute("SELECT value FROM settings WHERE key='whatsapp_last_webhook_at'").fetchone()
     return jsonify(
-        webhook_credentials_configured=bool(os.environ.get("WHATSAPP_APP_SECRET")
-                                            and os.environ.get("WHATSAPP_WEBHOOK_VERIFY_TOKEN")),
-        last_status_received_at=int(row["value"]) if row else None,
+        webhook_credentials_configured=bool(
+            os.environ.get("WHATSAPP_APP_SECRET")
+            and 32 <= len(os.environ.get("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "")) <= 256
+            and os.environ.get("WHATSAPP_PHONE_NUMBER_ID")
+            and os.environ.get("WHATSAPP_BUSINESS_ACCOUNT_ID")
+        ),
+        last_webhook_received_at=int(row["value"]) if row else None,
         messages=recent_messages(db),
     )
 

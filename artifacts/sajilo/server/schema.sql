@@ -137,6 +137,8 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
     booking_reference TEXT,
     recipient_suffix TEXT NOT NULL DEFAULT '',
     template_name TEXT,
+    direction TEXT NOT NULL DEFAULT 'outbound',
+    message_type TEXT,
     status TEXT NOT NULL,
     status_rank INTEGER NOT NULL,
     error_code TEXT,
@@ -146,6 +148,8 @@ CREATE TABLE IF NOT EXISTS whatsapp_messages (
     source TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS whatsapp_messages_created_idx ON whatsapp_messages(created_at DESC);
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS direction TEXT NOT NULL DEFAULT 'outbound';
+ALTER TABLE whatsapp_messages ADD COLUMN IF NOT EXISTS message_type TEXT;
 
 -- Customer-owned profile metadata only. Image bytes live in private App Storage.
 CREATE TABLE IF NOT EXISTS customer_profiles (
