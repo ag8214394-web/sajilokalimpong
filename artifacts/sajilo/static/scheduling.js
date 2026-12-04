@@ -1,4 +1,4 @@
-/* Sajilo scheduling: customer slot picker, in-app availability alerts, owner/provider schedule
+/* Sajilo scheduling: customer slot picker, availability notices, owner/provider schedule
    management and consent-based provider live location. Loaded before app.js; app.js calls
    window.SajiloSchedule(core). All times are India Standard Time (Asia/Kolkata, UTC+05:30). */
 window.SajiloSchedule = function (core) {
@@ -29,11 +29,12 @@ window.SajiloSchedule = function (core) {
     const chips = Array.from({ length: 7 }, (_, i) => addDays(min, i));
     root.innerHTML = `<fieldset class="slot-pick"><legend>${T("Date and time")} <small class="muted">${T("(India time, IST)")}</small></legend>
       <div class="day-chips" role="group" aria-label="${T("Quick dates")}">${chips.map((d, i) => `<button type="button" class="day-chip" data-day="${d}" aria-pressed="false"><small>${i === 0 ? T("Today") : i === 1 ? T("Tomorrow") : esc(dayLabel(d, { weekday: "short" }))}</small><strong>${esc(dayLabel(d, { day: "numeric", month: "short" }))}</strong></button>`).join("")}</div>
-      <div class="field" style="margin:10px 0 0"><label for="sdate">${T("Or pick any date")}</label><input id="sdate" type="date" min="${min}" max="${max}" value=""></div>
+      <div class="field" style="margin:10px 0 0"><label for="sdate">${T("Or pick any date")}</label><input id="sdate" type="date" min="${min}" max="${max}" value="${min}"></div>
       <div id="slotList" class="slot-list" aria-live="polite"><p class="slot-hint"><i data-lucide="calendar-search"></i> ${T("Choose a date to check availability.")}</p></div></fieldset>`;
     icons_();
     const dateEl = $("#sdate", root), list = $("#slotList", root);
     const syncChips = () => root.querySelectorAll("[data-day]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.day === dateEl.value)));
+    syncChips();
     root.querySelectorAll("[data-day]").forEach((b) => b.onclick = () => { dateEl.value = b.dataset.day; syncChips(); refresh(); });
     dateEl.onchange = () => { syncChips(); refresh(); };
     const hint = (ico, m) => { list.innerHTML = `<p class="slot-hint"><i data-lucide="${ico}"></i> ${m}</p>`; icons_(); };
@@ -55,9 +56,9 @@ window.SajiloSchedule = function (core) {
         icons_(); $("#slotRetry", root).onclick = refresh; return;
       }
       if (my !== seq || !alive(t) || !list.isConnected) return;
-      data = r; render(cat, prov);
+      data = r; render();
     }
-    function render(cat, prov) {
+    function render() {
       const slots = (data.slots || []).slice().sort((a, b) => String(a.start_at).localeCompare(String(b.start_at)));
       const open = slots.filter((s) => s.available && Number(s.remaining) > 0);
       const when = esc(dayLabel(data.date || dateEl.value, { weekday: "long", day: "numeric", month: "long" }));
@@ -70,7 +71,7 @@ window.SajiloSchedule = function (core) {
       if (!open.length) {
         h += `<div class="slot-none" role="status"><p><i data-lucide="calendar-off"></i> ${data.reason ? orig(esc(data.reason), { noTag: true }) : T("There are no open times on this date.")}</p>`;
         if (data.next_available_date) h += `<button type="button" class="btn alt sm" id="slotNext"><i data-lucide="calendar-arrow-up"></i> Check ${esc(dayLabel(data.next_available_date))}, the next open date</button>`;
-        else h += alertOffer();
+        else h += `<p class="muted">${T("No other published times are available in the next year. Choose another date or contact Sajilo.")}</p>`;
         h += `</div>`;
       }
       list.innerHTML = h; icons_();
@@ -81,26 +82,6 @@ window.SajiloSchedule = function (core) {
       });
       const nx = $("#slotNext", root);
       if (nx) nx.onclick = () => { dateEl.value = data.next_available_date; syncChips(); refresh(); };
-      bindAlertOffer(cat, prov);
-    }
-    function alertOffer() {
-      return `<div class="alert-offer" id="alOffer"><p style="margin:0 0 8px">${T("Nothing is open for this choice in the coming year. Want a heads-up?")}</p>
-        <label class="consent"><input type="checkbox" id="alOk"><span>${opts.getProv() ? T("Show me an in-app alert on Sajilo when a time opens for this service and provider. No SMS, WhatsApp or email is sent, and nothing is booked or held for me.") : T("Show me an in-app alert on Sajilo when a time opens for this service. No SMS, WhatsApp or email is sent, and nothing is booked or held for me.")}</span></label>
-        <div id="alMsg"></div><button type="button" class="btn sm" id="alGo"><i data-lucide="bell-plus"></i> ${T("Turn on alert")}</button></div>`;
-    }
-    function bindAlertOffer(cat, prov) {
-      const go = $("#alGo", root); if (!go) return;
-      go.onclick = async () => {
-        const m = $("#alMsg", root);
-        if (!$("#alOk", root).checked) { m.innerHTML = errBox(T("Tick the box to agree to an in-app alert.")); return icons_(); }
-        go.disabled = true; m.innerHTML = "";
-        try {
-          await api("/availability-alerts", { method: "POST", body: { category_id: Number(cat), provider_id: prov ? Number(prov) : null, consent: true } });
-          if (!alive(t) || !go.isConnected) return;
-          $("#alOffer", root).innerHTML = `<p class="ok-line" role="status"><i data-lucide="bell-ring"></i> Alert on. You will see it under <a href="/alerts" data-link>${T("Alerts")}</a> when a time opens. It is not a reservation.</p>`;
-          icons_(); toast(T("In-app alert turned on."));
-        } catch (e) { if (alive(t) && m.isConnected) { m.innerHTML = errBox(e.message); icons_(); go.disabled = false; } }
-      };
     }
     return { refresh, selected: () => sel };
   }
@@ -124,7 +105,7 @@ window.SajiloSchedule = function (core) {
     <div class="wrap alerts-grid">
       <section aria-labelledby="an-h"><h2 id="an-h" style="font-size:1.5rem">Notifications ${unread ? `<span class="count-pill">${unread} new</span>` : ""}</h2>
       ${notes.length ? `<ul class="note-list">${notes.map((n) => `<li class="card note-item ${n.read ? "" : "unread"}"><div class="ni-top"><span class="ni-dot" aria-hidden="true"></span><p>${esc(TM(n.message))}</p></div><p class="muted ni-time">${esc(fmt(n.created_at))} IST${n.read ? " · " + T("Read") : ""}</p><div class="actions"><a class="btn sm" href="${bookHref(n)}" data-link><i data-lucide="calendar-search"></i> ${T("Check open times")}</a>${n.read ? "" : `<button type="button" class="btn alt sm" data-read="${n.id}">${T("Mark as read")}</button>`}</div></li>`).join("")}</ul>`
-        : `<div class="empty"><div class="ico"><i data-lucide="bell"></i></div><h3>${T("No alerts yet")}</h3><p>${T("If a service has no open times, tick the alert box on the booking form. We will note it here when times open.")}</p><a class="btn alt sm" href="/book" data-link>${T("Book a job")}</a></div>`}</section>
+         : `<div class="empty"><div class="ico"><i data-lucide="bell"></i></div><h3>${T("No alerts yet")}</h3><p>${T("Availability alerts from existing subscriptions appear here. To book now, choose a date and open time on the booking page.")}</p><a class="btn alt sm" href="/book" data-link>${T("Book a job")}</a></div>`}</section>
       <section aria-labelledby="as-h"><h2 id="as-h" style="font-size:1.5rem">${T("Watching")}</h2>
       ${subs.length ? `<ul class="sub-list">${subs.map((s) => `<li class="card sub-item"><div><strong>${orig(esc(s.category_name), { noTag: true })}</strong><br><span class="muted">${s.provider_name ? orig(esc(s.provider_name), { noTag: true }) : T("Any approved provider")}</span> ${s.active ? `<span class="badge s-Approved">${T("Active")}</span>` : `<span class="badge">${T("Done")}</span>`}</div><button type="button" class="btn alt sm" data-unsub="${s.id}" aria-label="${T("Stop alerts for {name}", { name: esc(s.category_name) })}">${T("Stop")}</button></li>`).join("")}</ul>`
         : `<div class="empty slim"><div class="ico"><i data-lucide="bell-off"></i></div><p>${T("You are not watching any service.")}</p></div>`}</section>

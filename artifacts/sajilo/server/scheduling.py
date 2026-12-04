@@ -1,4 +1,4 @@
-"""Published slots, atomic capacity and consented in-app availability notifications.
+"""Published slots, atomic capacity and in-app availability notifications.
 
 Write paths share the existing booking advisory lock. Slot times are immutable:
 pause a slot and publish a replacement rather than moving a customer's reservation.
@@ -358,7 +358,7 @@ def list_slots():
     return jsonify(timezone="Asia/Kolkata", date=day.isoformat(), slots=slots,
                    available=any(s["available"] for s in slots),
                    reason=service_problem(db, cid) or ("" if any(s["available"] for s in slots) else
-                          "No available published slots on this date. Try another date or request an in-app alert."),
+                          "No available published slots on this date. Try another date or contact Sajilo."),
                    next_available_date=first["start_at"].astimezone(IST).date().isoformat() if first else None)
 
 

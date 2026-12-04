@@ -21,6 +21,9 @@ jobs require cancellation/reassignment first.
 - New booking UI always requires `slot_id` and sends its exact start as `scheduled_at`.
   Old clients without a slot work only until that category's first schedule is published;
   the `slots_required` flag never silently resets. Such clients must then refresh.
+- The booking page defaults its date chooser to today and displays real published times
+  for the selected date. It does not offer availability-alert signup; existing alerts remain
+  visible and manageable at `/alerts`.
 - Booking, capacity edits, cancellation/reopening and assignment share the PostgreSQL
   advisory transaction lock. Pending/Approved/Accepted consume capacity; Completed stays
   used; Cancelled releases capacity. Assignment also rejects provider interval conflicts,
