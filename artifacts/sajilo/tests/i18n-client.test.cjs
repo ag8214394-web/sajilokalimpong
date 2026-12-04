@@ -68,6 +68,37 @@ test("dates use Gregorian IST locale with Latin digits", () => {
   assert.match(I.locale(), /ca-gregory-nu-latn/);
 });
 
+test("an edited English screen keeps its truthful lang until navigation releases it", () => {
+  const { I, doc } = load("en");
+  I.onChange((lang) => { if (lang !== "en") I.hold("en"); });
+  I.setLang("hi");
+  assert.equal(I.lang, "hi");
+  assert.equal(I.active, "en");
+  assert.equal(doc.documentElement.lang, "en");
+  assert.equal(I.T("Pending"), "Pending");
+  I.release();
+  assert.equal(doc.documentElement.lang, "hi");
+  assert.notEqual(I.T("Pending"), "Pending");
+});
+
+test("English-source privacy clauses are preserved and individually marked as English", () => {
+  const { I, doc } = load("en");
+  const policy = {
+    dataset: {}, innerHTML: "<strong>Passwords</strong> stay private and are hashed.",
+    attrs: { "data-i18n-html": "privacy.02" },
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    hasAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k); },
+    setAttribute(k, v) { this.attrs[k] = v; },
+  };
+  doc.querySelectorAll = (selector) => selector === "[data-i18n-html]" ? [policy] : [];
+  I.applyStatic(doc);
+  const original = policy.innerHTML;
+  I.setLang("ne");
+  assert.equal(policy.innerHTML, original);
+  assert.equal(policy.getAttribute("lang"), "en");
+  assert.equal(doc.documentElement.lang, "ne");
+});
+
 test("no automatic translation or DOM walker", () => {
   for (const f of fs.readdirSync(path.join(root, "static/i18n"))) {
     const s = read("static/i18n/" + f);

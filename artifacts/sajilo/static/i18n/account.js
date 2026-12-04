@@ -80,4 +80,5 @@ SajiloI18n.add("account", {
   "Stop sharing your business number with customers?": ["ग्राहकों के साथ व्यावसायिक नंबर साझा करना बंद करें?", "ग्राहकसँग व्यवसायिक नम्बर साझा गर्न रोक्ने?"],
   "Business number shared.": ["व्यावसायिक नंबर साझा किया गया।", "व्यवसायिक नम्बर साझा भयो।"],
   "Business number no longer shared.": ["व्यावसायिक नंबर अब साझा नहीं।", "व्यवसायिक नम्बर अब साझा छैन।"],
+  "Upload failed ({status}). Please try again.": ["अपलोड विफल ({status})। फिर से कोशिश करें।", "अपलोड असफल भयो ({status})। फेरि प्रयास गर्नुहोस्।"],
 });

@@ -26,7 +26,8 @@ function harness({ denySync = false, rejectPoint = false, deferStart = false, un
     return unconfirmed ? {} : { sharing: true, state: "live", updated_at: new Date().toISOString() };
   };
   const sandbox = {
-    window: { addEventListener: () => {} }, document: doc, location, console, Date, URLSearchParams,
+    window: { addEventListener: () => {}, SajiloI18n: { T: (s, v) => String(s).replace(/\{(\w+)\}/g, (_m, k) => v?.[k] ?? `{${k}}`), TM: (s) => s, orig: (s) => s,
+      locale: () => "en-IN", active: "en", onChange: () => {} } }, document: doc, location, console, Date, URLSearchParams,
     navigator: { geolocation: {
       watchPosition: (ok, bad) => { success = ok; error = bad; watches++; if (denySync) bad({ code: 1 }); return 11; },
       clearWatch: (id) => cleared.push(id),

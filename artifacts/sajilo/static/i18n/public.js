@@ -19,7 +19,7 @@ SajiloI18n.add("public", {
   "Skip to privacy policy": ["गोपनीयता नीति पर जाएँ", "गोपनीयता नीतिमा जानुहोस्"],
   "Your information": ["आपकी जानकारी", "तपाईंको जानकारी"],
   "Last updated: 2 December 2026": ["अंतिम अपडेट: 2 दिसंबर 2026", "अन्तिम अद्यावधिक: २ डिसेम्बर २०२६"],
-  "The full policy text below is in English, which is the version that applies. Section headings are translated to help you find your way.": ["नीचे पूरी नीति अंग्रेज़ी में है, और वही लागू संस्करण है। रास्ता खोजने में मदद के लिए खंड-शीर्षक अनूदित हैं।", "तलको पूरा नीति अंग्रेजीमा छ, र त्यही लागू संस्करण हो। बाटो पत्ता लगाउन खण्ड शीर्षक अनुवाद गरिएका छन्।"],
+  "The detailed privacy policy is currently in English. Its section headings are translated; contact Sajilo if you need help understanding a section.": ["गोपनीयता नीति का विस्तृत पाठ अभी अंग्रेज़ी में है। खंड-शीर्षक अनूदित हैं; किसी खंड को समझने में मदद के लिए Sajilo से संपर्क करें।", "गोपनीयता नीतिको विस्तृत पाठ हाल अंग्रेजीमा छ। खण्ड शीर्षक अनुवाद गरिएका छन्; कुनै खण्ड बुझ्न सहयोग चाहनुहुन्छ भने Sajilo मा सम्पर्क गर्नुहोस्।"],
   "1. Information we collect": ["1. हम कौन-सी जानकारी लेते हैं", "1. हामीले सङ्कलन गर्ने जानकारी"],
   "2. Location and Android permissions": ["2. स्थान और Android अनुमतियाँ", "2. स्थान र Android अनुमति"],
   "3. How we use information": ["3. हम जानकारी का उपयोग कैसे करते हैं", "3. जानकारी कसरी प्रयोग गर्छौँ"],
