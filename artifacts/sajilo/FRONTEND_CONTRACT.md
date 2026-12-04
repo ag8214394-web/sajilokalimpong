@@ -74,6 +74,11 @@ All paths below are relative to `/sajilo-api`, use the existing signed session, 
 
 Storage cleanup retries run during photo operations and account anonymization. Operators can process expired uploads and retry the durable deletion queue with `flask --app app cleanup-customer-photos` from the Sajilo directory.
 
+## Scheduling, availability and arrival
+
+See [SCHEDULING_CONTRACT.md](SCHEDULING_CONTRACT.md) for slot reservation, availability alerts,
+explicit dispatch consent, tracking permissions, foreground limitations and retention.
+
 ## Local support and trust
 
 Public Sajilo helpline: `+91 3552-355627`, tap-to-call `tel:+913552355627`. Display the service area as Kalimpong, West Bengal, India. Use truthful reassurance: owner-approved providers, trackable bookings, indicative INR pricing, and booking contact/location details shared with the owner and assigned approved provider. Do not invent reviews, ratings, background/identity verification, support hours, or guarantees.

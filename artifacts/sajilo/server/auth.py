@@ -85,6 +85,14 @@ def sign_in():
 
 @auth.post("/auth/logout")
 def logout():
+    if g.user and g.user["role"] == "provider":
+        with get_db() as db:
+            # Match the booking-then-tracking lock order used by GPS updates.
+            db.execute("SELECT id FROM bookings WHERE provider_id=? ORDER BY id FOR UPDATE",
+                       (g.user["id"],)).fetchall()
+            db.execute("""UPDATE booking_tracking SET sharing=FALSE,state='stopped',latitude=NULL,
+                          longitude=NULL,accuracy=NULL,share_until=NULL,reason='Provider signed out.'
+                          WHERE provider_id=?""", (g.user["id"],))
     session.clear()
     csrf_token()
     return jsonify(message="Signed out.")
