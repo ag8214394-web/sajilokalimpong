@@ -9,6 +9,7 @@
   <meta property="og:description" content="Learn how Sajilo collects, uses and shares information for local service bookings.">
   <meta property="og:type" content="website">
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,900&family=Figtree:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Serif+Devanagari:wght@600;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
   <style>
     .privacy-content { max-width: 850px; padding-top: 40px; padding-bottom: 48px; }
@@ -22,87 +23,90 @@
   </style>
 </head>
 <body>
-  <a class="skip" href="#privacy">Skip to privacy policy</a>
+  <a class="skip" href="#privacy" data-i18n>Skip to privacy policy</a>
   <header class="site-header">
     <div class="wrap privacy-header">
       <a class="brand-name" href="/" aria-label="Sajilo home">Sajilo</a>
-      <a class="btn" href="/">Back to Sajilo</a>
+      {% include "_lang_switch.html" %}
+      <a class="btn gold" href="/" data-i18n>Back to Sajilo</a>
+      <a class="sos-pill" href="/emergency" data-testid="link-emergency-privacy" data-i18n>Emergency numbers</a>
     </div>
   </header>
   <main id="privacy" class="wrap privacy-content">
-    <p class="eyebrow">Your information</p>
-    <h1>Privacy Policy</h1>
-    <p class="muted">Last updated: 2 December 2026</p>
-    <p>This policy explains how Sajilo handles information on its local-services website and Android app. Sajilo connects customers with approved service providers in Kalimpong, West Bengal, India. The Android app displays the same online service; its account and booking information is processed by the Sajilo server.</p>
+    <p class="eyebrow" data-i18n>Your information</p>
+    <h1 data-i18n>Privacy Policy</h1>
+    <p class="muted" data-i18n>Last updated: 2 December 2026</p>
+    <p data-i18n-html="privacy.01">This policy explains how Sajilo handles information on its local-services website and Android app. Sajilo connects customers with approved service providers in Kalimpong, West Bengal, India. The Android app displays the same online service; its account and booking information is processed by the Sajilo server.</p>
 
-    <h2>1. Information we collect</h2>
+    <h2 data-i18n>1. Information we collect</h2>
     <ul>
-      <li><strong>Account details:</strong> your name, email address, mobile number and account role. Passwords are stored as password hashes, not as readable passwords.</li>
-      <li><strong>Optional customer profile:</strong> date of birth, profile picture, saved services and saved providers. Date of birth is optional and can be cleared. Profile pictures are stored in private cloud storage, resized and re-encoded to remove original image metadata, and are served only to the signed-in customer.</li>
-      <li><strong>Provider applications:</strong> location/city, trade or service category, years of experience, work description and approval status.</li>
-      <li><strong>Service bookings:</strong> service category, job description, address, selected map coordinates, booking reference, assigned provider, booking status, timestamps and any recorded price information.</li>
-      <li><strong>Online payments:</strong> payment purpose, amount, payment status, Razorpay order and payment IDs, and membership term when applicable. Razorpay processes the checkout and payment details. Sajilo does not receive or store your card number, UPI PIN or banking password.</li>
-      <li><strong>Optional referrals and credits:</strong> an opaque invite code, the relationship between inviting and joining accounts, the terms agreed at signup, qualification status, credit issuance/expiry, checkout holds, redemptions, reversals and processed refund facts. The inviter sees anonymous invitation status, not the friend's name or contact details. We do not upload your address book or send invitations automatically.</li>
-      <li><strong>Technical information:</strong> session cookies and security-related information such as IP addresses used for login rate limiting. Hosting and delivery services may process request logs and connection information to operate the service.</li>
+      <li data-i18n-html="privacy.02"><strong>Account details:</strong> your name, email address, mobile number and account role. Passwords are stored as password hashes, not as readable passwords.</li>
+      <li data-i18n-html="privacy.03"><strong>Optional customer profile:</strong> date of birth, profile picture, saved services and saved providers. Date of birth is optional and can be cleared. Profile pictures are stored in private cloud storage, resized and re-encoded to remove original image metadata, and are served only to the signed-in customer.</li>
+      <li data-i18n-html="privacy.04"><strong>Provider applications:</strong> location/city, trade or service category, years of experience, work description and approval status.</li>
+      <li data-i18n-html="privacy.05"><strong>Service bookings:</strong> service category, job description, address, selected map coordinates, booking reference, assigned provider, booking status, timestamps and any recorded price information.</li>
+      <li data-i18n-html="privacy.06"><strong>Online payments:</strong> payment purpose, amount, payment status, Razorpay order and payment IDs, and membership term when applicable. Razorpay processes the checkout and payment details. Sajilo does not receive or store your card number, UPI PIN or banking password.</li>
+      <li data-i18n-html="privacy.07"><strong>Optional referrals and credits:</strong> an opaque invite code, the relationship between inviting and joining accounts, the terms agreed at signup, qualification status, credit issuance/expiry, checkout holds, redemptions, reversals and processed refund facts. The inviter sees anonymous invitation status, not the friend's name or contact details. We do not upload your address book or send invitations automatically.</li>
+      <li data-i18n-html="privacy.08"><strong>Technical information:</strong> session cookies and security-related information such as IP addresses used for login rate limiting. Hosting and delivery services may process request logs and connection information to operate the service.</li>
     </ul>
-    <p>Avoid putting unnecessary sensitive information in job descriptions or provider biographies.</p>
+    <p data-i18n-html="privacy.09">Avoid putting unnecessary sensitive information in job descriptions or provider biographies.</p>
 
-    <h2>2. Location and Android permissions</h2>
-    <p>When you choose to use your current location, the website or Android app asks for location permission. A selected booking location is sent to Sajilo when you submit the booking. You can refuse permission and select your service location manually on the map.</p>
-    <p><strong>Optional provider arrival sharing:</strong> only an approved provider assigned to an accepted job can explicitly agree to share their current location. Accepting a job does not start sharing. The latest point, its accuracy and update time are visible only to that booking's customer and authorized Sajilo owner. No route history or arrival-time estimate is produced. The provider can stop at any time; leaving the page, hiding the browser tab, going offline, signing out, cancellation, completion or reassignment stops or pauses sharing. It requires an open foreground browser and does not promise background Android tracking.</p>
-    <p>Arrival sharing sessions last at most two hours. A point becomes stale after one minute, offline after three minutes, and is no longer accessible after five minutes. Only the most recent point is kept. Expired coordinates are cleared on reads and by a roughly once-per-minute cleanup while Sajilo is running, including on startup; physical cleanup can be delayed while the server is asleep. Availability alerts are optional in-app notifications, can be stopped from Alerts, and do not send WhatsApp, SMS or email messages.</p>
-    <p>The Android app does not add background location tracking, camera, microphone, contacts or SMS access. Tapping a helpline link opens your phone's dialer; you decide whether to place the call. You can change location permission in your browser or Android settings.</p>
+    <h2 data-i18n>2. Location and Android permissions</h2>
+    <p data-i18n-html="privacy.10">When you choose to use your current location, the website or Android app asks for location permission. A selected booking location is sent to Sajilo when you submit the booking. You can refuse permission and select your service location manually on the map.</p>
+    <p data-i18n-html="privacy.11"><strong>Optional provider arrival sharing:</strong> only an approved provider assigned to an accepted job can explicitly agree to share their current location. Accepting a job does not start sharing. The latest point, its accuracy and update time are visible only to that booking's customer and authorized Sajilo owner. No route history or arrival-time estimate is produced. The provider can stop at any time; leaving the page, hiding the browser tab, going offline, signing out, cancellation, completion or reassignment stops or pauses sharing. It requires an open foreground browser and does not promise background Android tracking.</p>
+    <p data-i18n-html="privacy.12">Arrival sharing sessions last at most two hours. A point becomes stale after one minute, offline after three minutes, and is no longer accessible after five minutes. Only the most recent point is kept. Expired coordinates are cleared on reads and by a roughly once-per-minute cleanup while Sajilo is running, including on startup; physical cleanup can be delayed while the server is asleep. Availability alerts are optional in-app notifications, can be stopped from Alerts, and do not send WhatsApp, SMS or email messages.</p>
+    <p data-i18n-html="privacy.13">The Android app does not add background location tracking, camera, microphone, contacts or SMS access. Tapping a helpline link opens your phone's dialer; you decide whether to place the call. You can change location permission in your browser or Android settings.</p>
 
-    <h2>3. How we use information</h2>
-    <p>We use information to create and authenticate accounts, review provider applications, list approved providers, process and assign bookings, show booking updates, coordinate services, respond to support requests and protect the service from misuse.</p>
-    <p>Referral attribution is optional and requires agreement to the displayed terms at signup. Sharing an invitation opens a share option you control; it does not contact anyone automatically. Credits are used only when you opt in during a reviewed booking payment. Referral and payment facts help apply owner-published eligibility, prevent repeated claims or overspending, explain your private ledger, and reconcile cash payments, cancellations and refunds.</p>
+    <h2 data-i18n>3. How we use information</h2>
+    <p data-i18n-html="privacy.14">We use information to create and authenticate accounts, review provider applications, list approved providers, process and assign bookings, show booking updates, coordinate services, respond to support requests and protect the service from misuse.</p>
+    <p data-i18n-html="privacy.15">Referral attribution is optional and requires agreement to the displayed terms at signup. Sharing an invitation opens a share option you control; it does not contact anyone automatically. Credits are used only when you opt in during a reviewed booking payment. Referral and payment facts help apply owner-published eligibility, prevent repeated claims or overspending, explain your private ledger, and reconcile cash payments, cancellations and refunds.</p>
 
-    <h2>4. Who can see information</h2>
+    <h2 data-i18n>4. Who can see information</h2>
     <ul>
-      <li>The Sajilo owner/admin can access customer, provider and booking information to manage the marketplace.</li>
-      <li>The provider assigned to a booking can see the customer's service details, contact information, address and map location needed to perform that job.</li>
-      <li>Approved providers' names, service categories, city, experience and work descriptions appear in the signed-in directory. Provider login email addresses and mobile numbers are not included in the directory response. A provider may separately choose to share a business contact number with customers who have booked them, and can stop sharing it.</li>
-      <li>Razorpay processes payment details to complete online checkout and sends Sajilo transaction identifiers and payment status. Infrastructure and third-party resource providers process the information needed to deliver their services. We may also disclose information where required by law or necessary to address fraud, safety or legal claims.</li>
+      <li data-i18n-html="privacy.16">The Sajilo owner/admin can access customer, provider and booking information to manage the marketplace.</li>
+      <li data-i18n-html="privacy.17">The provider assigned to a booking can see the customer's service details, contact information, address and map location needed to perform that job.</li>
+      <li data-i18n-html="privacy.18">Approved providers' names, service categories, city, experience and work descriptions appear in the signed-in directory. Provider login email addresses and mobile numbers are not included in the directory response. A provider may separately choose to share a business contact number with customers who have booked them, and can stop sharing it.</li>
+      <li data-i18n-html="privacy.19">Razorpay processes payment details to complete online checkout and sends Sajilo transaction identifiers and payment status. Infrastructure and third-party resource providers process the information needed to deliver their services. We may also disclose information where required by law or necessary to address fraud, safety or legal claims.</li>
     </ul>
 
-    <h2>5. Cookies and third-party resources</h2>
-    <p>Sajilo uses a session cookie to keep you signed in and protect account operations. You can clear cookies through your browser or app settings, but this can sign you out.</p>
-    <p>The website loads fonts from Google Fonts, scripts/styles from unpkg, Razorpay Checkout when you choose to pay online, and map tiles from OpenStreetMap. These services receive technical connection information, such as your IP address and browser details. Map-tile requests also indicate the area displayed on the map. They handle that information under their own policies:</p>
+    <h2 data-i18n>5. Cookies and third-party resources</h2>
+    <p data-i18n-html="privacy.20">Sajilo uses a session cookie to keep you signed in and protect account operations. You can clear cookies through your browser or app settings, but this can sign you out.</p>
+    <p data-i18n-html="privacy.21">The website loads fonts from Google Fonts, scripts/styles from unpkg, Razorpay Checkout when you choose to pay online, and map tiles from OpenStreetMap. These services receive technical connection information, such as your IP address and browser details. Map-tile requests also indicate the area displayed on the map. They handle that information under their own policies:</p>
     <ul>
-      <li><a href="https://policies.google.com/privacy">Google Privacy Policy</a></li>
-      <li><a href="https://www.openstreetmap.org/privacy">OpenStreetMap Privacy Policy</a></li>
-      <li><a href="https://unpkg.com/">unpkg resource delivery service</a></li>
-      <li><a href="https://razorpay.com/privacy/">Razorpay Privacy Policy</a></li>
+      <li data-i18n-html="privacy.22"><a href="https://policies.google.com/privacy">Google Privacy Policy</a></li>
+      <li data-i18n-html="privacy.23"><a href="https://www.openstreetmap.org/privacy">OpenStreetMap Privacy Policy</a></li>
+      <li data-i18n-html="privacy.24"><a href="https://unpkg.com/">unpkg resource delivery service</a></li>
+      <li data-i18n-html="privacy.25"><a href="https://razorpay.com/privacy/">Razorpay Privacy Policy</a></li>
     </ul>
-    <p>The current Android container does not add advertising, native analytics or a native payment SDK. Online payments open Razorpay Checkout in the web flow. Do not send payment-card details through job descriptions or support messages.</p>
+    <p data-i18n-html="privacy.26">The current Android container does not add advertising, native analytics or a native payment SDK. Online payments open Razorpay Checkout in the web flow. Do not send payment-card details through job descriptions or support messages.</p>
 
-    <h2>6. Storage, retention and security</h2>
-    <p>Account and booking records are stored on the Sajilo server. The current service does not automatically delete those records after a fixed period. Information remains stored unless removed through a verified support request or an appropriate administrative action. Some records may need to be retained for disputes, security or legal obligations; contact support to discuss your particular request.</p>
-    <p>When an admin removes a customer account, Sajilo disables the login and removes the customer's contact and identifying details from the account and linked booking details. Booking dates, service/status, prices and payment records may be retained anonymously for service history and financial records.</p>
-    <p>Customer account removal also clears date of birth, saved choices and profile photo references. Replaced or removed photos are queued for deletion from private storage, with retries when storage is temporarily unavailable. Temporary upload objects are eligible for removal after their short-lived upload permission expires.</p>
-    <p>Credit/payment audit facts are append-only; corrections are separate entries. On customer removal, invitation access is revoked and pending referrals involving that account become ineligible. Non-contact financial/referral history and keyed anti-replay fingerprints derived from normalized phone/email may be retained to prevent repeat claims after deletion. These fingerprints are not displayed to other users, and do not contain the readable phone number or email. Removing an account does not initiate a cash refund.</p>
-    <p>Sajilo uses password hashing, access controls and secure HTTPS connections on the published service. No online service can guarantee complete security. Keep your password private and report suspected account misuse to support.</p>
+    <h2 data-i18n>6. Storage, retention and security</h2>
+    <p data-i18n-html="privacy.27">Account and booking records are stored on the Sajilo server. The current service does not automatically delete those records after a fixed period. Information remains stored unless removed through a verified support request or an appropriate administrative action. Some records may need to be retained for disputes, security or legal obligations; contact support to discuss your particular request.</p>
+    <p data-i18n-html="privacy.28">When an admin removes a customer account, Sajilo disables the login and removes the customer's contact and identifying details from the account and linked booking details. Booking dates, service/status, prices and payment records may be retained anonymously for service history and financial records.</p>
+    <p data-i18n-html="privacy.29">Customer account removal also clears date of birth, saved choices and profile photo references. Replaced or removed photos are queued for deletion from private storage, with retries when storage is temporarily unavailable. Temporary upload objects are eligible for removal after their short-lived upload permission expires.</p>
+    <p data-i18n-html="privacy.30">Credit/payment audit facts are append-only; corrections are separate entries. On customer removal, invitation access is revoked and pending referrals involving that account become ineligible. Non-contact financial/referral history and keyed anti-replay fingerprints derived from normalized phone/email may be retained to prevent repeat claims after deletion. These fingerprints are not displayed to other users, and do not contain the readable phone number or email. Removing an account does not initiate a cash refund.</p>
+    <p data-i18n-html="privacy.31">Sajilo uses password hashing, access controls and secure HTTPS connections on the published service. No online service can guarantee complete security. Keep your password private and report suspected account misuse to support.</p>
 
-    <h2>7. Your choices and privacy requests</h2>
-    <p>You can decline location permission, choose a map pin manually and contact Sajilo about access to, correction of or deletion of your account and personal information. Call the helpline below and identify the account concerned. Do not give us your password. Identity may need to be verified before a request can be acted on.</p>
-    <p>There is currently no self-service account-deletion button. A request to support is not an instant deletion. Booking/payment history and records subject to legitimate retention requirements may be retained in anonymized form rather than removed immediately.</p>
+    <h2 data-i18n>7. Your choices and privacy requests</h2>
+    <p data-i18n-html="privacy.32">You can decline location permission, choose a map pin manually and contact Sajilo about access to, correction of or deletion of your account and personal information. Call the helpline below and identify the account concerned. Do not give us your password. Identity may need to be verified before a request can be acted on.</p>
+    <p data-i18n-html="privacy.33">There is currently no self-service account-deletion button. A request to support is not an instant deletion. Booking/payment history and records subject to legitimate retention requirements may be retained in anonymized form rather than removed immediately.</p>
 
-    <h2>8. Children</h2>
-    <p>Sajilo is intended for adults arranging or providing local services, not for children. If you believe a child has provided personal information, contact support so the matter can be reviewed.</p>
+    <h2 data-i18n>8. Children</h2>
+    <p data-i18n-html="privacy.34">Sajilo is intended for adults arranging or providing local services, not for children. If you believe a child has provided personal information, contact support so the matter can be reviewed.</p>
 
-    <h2>9. Changes to this policy</h2>
-    <p>We may update this policy when the service or its data practices change. The date above identifies the current version. Review this page before providing new information.</p>
+    <h2 data-i18n>9. Changes to this policy</h2>
+    <p data-i18n-html="privacy.35">We may update this policy when the service or its data practices change. The date above identifies the current version. Review this page before providing new information.</p>
 
     <section class="card policy-contact" aria-labelledby="privacy-contact">
-      <h2 id="privacy-contact" style="margin-top:0">10. Contact Sajilo</h2>
-      <p>For privacy questions or account/data requests, contact the Sajilo helpline in Kalimpong, West Bengal, India.</p>
-      <p><strong>Phone:</strong> <a href="tel:+913552355627">+91 3552-355627</a></p>
+      <h2 id="privacy-contact" style="margin-top:0" data-i18n>10. Contact Sajilo</h2>
+      <p data-i18n>For privacy questions or account/data requests, contact the Sajilo helpline in Kalimpong, West Bengal, India.</p>
+      <p><strong data-i18n>Phone:</strong> <a href="tel:+913552355627">+91 3552-355627</a></p>
       <p><strong>WhatsApp:</strong> <a href="https://wa.me/919641272924" target="_blank" rel="noopener noreferrer">+91 96412 72924</a></p>
     </section>
   </main>
   <footer class="site-footer">
     {% include "payment_trust_footer.html" %}
-    <div class="wrap foot"><strong class="brand-name">Sajilo</strong><a href="/">Return to home</a></div>
+    <div class="wrap foot"><strong class="brand-name">Sajilo</strong><a href="/" data-i18n style="color:var(--gold)">Return to home</a></div>
   </footer>
+  {% include "_i18n_scripts.html" %}
 </body>
 </html>

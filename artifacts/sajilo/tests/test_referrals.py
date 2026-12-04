@@ -354,6 +354,26 @@ class ReferralTests(unittest.TestCase):
         user.post(f"/sajilo-api/bookings/{bid}/cancel", json={}, headers=self.headers)
         self.assertEqual(user.get("/sajilo-api/referrals").json["balance_paise"], 10000)
 
+    def test_localized_policy_uses_published_structured_rules_without_private_identity(self):
+        configured = self.config()["config"]
+        uid, user = self.account()
+        code = self.invite(user)
+        guest = self.app.test_client()
+        info = guest.get("/sajilo-api/referrals/signup?code=" + code).json
+        self.assertEqual(info["config"], configured)
+        self.assertEqual(info["program_id"], configured["version"])
+        for field in ("referrer", "email", "mobile", "phone_key", "customer_id"):
+            self.assertNotIn(field, info)
+        invalid = guest.get("/sajilo-api/referrals/signup?code=not-valid").json
+        self.assertIsNone(invalid["config"])
+        bid = self.own_booking(uid, 100)
+        preview = user.get(f"/sajilo-api/payments/bookings/{bid}/quote?use_credits=false")
+        self.assertEqual(preview.status_code, 200, preview.json)
+        self.assertEqual(preview.json["config"], configured)
+        self.assertEqual(preview.json["gross_paise"], 10000)
+        self.assertEqual(preview.json["cash_paise"], 10000)
+        self.assertIs(type(preview.json["cash_paise"]), int)
+
     def test_repaid_reversal_debt_stays_closed_after_replacement_credit_expires(self):
         self.config()
         uid, user = self.account()

@@ -1,4 +1,5 @@
 (() => {
+const I = window.SajiloI18n, T = I.T, TM = I.TM, orig = I.orig;
 const API = "/sajilo-api";
 const WA = "https://wa.me/919641272924";
 const S = { user: null, csrf: "", categories: [], locations: [], categoriesFull: false };
@@ -10,9 +11,10 @@ const ic = (n) => `<i data-lucide="${esc(icons.includes(n) ? n : "wrench")}" ari
 const catIco = (c) => c && c.image_version != null ? `<img class="cat-img" src="${API}/categories/${c.id}/image?v=${c.image_version}" alt="" loading="lazy">` : ic((c || {}).icon);
 const PH = "+91 3552-355627", TEL = "tel:+913552355627";
 const LOCATION = "Kalimpong, West Bengal, India";
-const inr = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(n || 0));
-const priceLabel = (c) => Number(c && c.base_price) > 0 ? "From " + inr(c.base_price) : "Request a quote";
-const fmt = (d) => new Date(d).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
+const inr = (n) => new Intl.NumberFormat(I.locale(), { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(n || 0));
+const priceLabel = (c) => Number(c && c.base_price) > 0 ? T("From {price}", { price: inr(c.base_price) }) : T("Request a quote");
+const fmt = (d) => new Date(d).toLocaleString(I.locale(), { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
+let formDirty = false, shownLang = I.active;
 let refresher = null, maps = [], busy = false, authRedirecting = false;
 
 async function api(path, opts = {}, csrfRetried = false) {
@@ -23,16 +25,16 @@ async function api(path, opts = {}, csrfRetried = false) {
     o.body = opts.rawBody !== undefined ? opts.rawBody : JSON.stringify(opts.body || {});
   }
   let r;
-  try { r = await fetch(API + path, o); } catch { throw new Error("Network problem. Check your connection and try again."); }
+  try { r = await fetch(API + path, o); } catch { throw new Error(T("Network problem. Check your connection and try again.")); }
   let j = {};
   try { j = await r.json(); } catch {}
   if (!r.ok) {
     if (r.status === 403 && j.error === "Your session expired. Refresh the page and try again." && o.method !== "GET") {
-      if (csrfRetried) throw new Error("Your changes are still on this page, but the security token could not be refreshed. Please sign in again.");
+      if (csrfRetried) throw new Error(T("Your changes are still on this page, but the security token could not be refreshed. Please sign in again."));
       const previous = S.user ? { id: S.user.id, role: S.user.role } : null;
       let refreshed;
       try { refreshed = await api("/session", {}, true); }
-      catch { throw new Error("Could not refresh your sign-in. Check your connection and try again; your form is still open."); }
+      catch { throw new Error(T("Could not refresh your sign-in. Check your connection and try again; your form is still open.")); }
       S.csrf = refreshed.csrf;
       const sameAccount = previous
         ? refreshed.user && refreshed.user.id === previous.id && refreshed.user.role === previous.role
@@ -48,14 +50,14 @@ async function api(path, opts = {}, csrfRetried = false) {
       if (refreshed.user) await route();
       else forceLogin();
       throw new Error(refreshed.user
-        ? "The signed-in account changed in another tab. Review the page before saving again."
-        : "Your login expired. Please sign in again.");
+        ? T("The signed-in account changed in another tab. Review the page before saving again.")
+        : T("Your login expired. Please sign in again."));
     }
     if (r.status === 401 && S.user) {
       forceLogin();
-      throw new Error("Your login expired. Please sign in again.");
+      throw new Error(T("Your login expired. Please sign in again."));
     }
-    throw new Error(j.error || j.message || "Something went wrong (" + r.status + ").");
+    throw new Error(j.error || j.message || T("Something went wrong ({status}).", { status: r.status }));
   }
   return j;
 }
@@ -66,7 +68,7 @@ function loadRazorpayCheckout() {
     const script = document.createElement("script");
     script.src = "https://checkout.razorpay.com/v1/checkout.js";
     script.onload = () => resolve();
-    script.onerror = () => { razorpayScriptPromise = null; reject(new Error("Razorpay checkout could not load. Check your connection and try again.")); };
+    script.onerror = () => { razorpayScriptPromise = null; reject(new Error(T("Razorpay checkout could not load. Check your connection and try again."))); };
     document.head.appendChild(script);
   });
   return razorpayScriptPromise;
@@ -87,7 +89,7 @@ async function startRazorpayPayment(orderPath, orderBody, afterPaid, opts = {}) 
     try { await afterPaid(order); } catch (error) { toast(error.message); }
     return "paid";
   }
-  if (!(Number(order.amount) > 0)) { fail("There is no cash amount to charge. Refresh the page to see this booking's status."); return "error"; }
+  if (!(Number(order.amount) > 0)) { fail(T("There is no cash amount to charge. Refresh the page to see this booking's status.")); return "error"; }
   if (opts.review && !(await opts.review(order))) return "cancelled";
   busy = true;
   try { await loadRazorpayCheckout(); } catch (error) { busy = false; fail(error.message); return "error"; }
@@ -101,7 +103,7 @@ async function startRazorpayPayment(orderPath, orderBody, afterPaid, opts = {}) 
     order_id: order.order_id,
     prefill: order.prefill,
     theme: { color: "#a11f3a" },
-    modal: { ondismiss: () => { if (Number(order.credit_paise) > 0) toast("Payment window closed. Held credits return to your balance within 15 minutes."); } },
+    modal: { ondismiss: () => { if (Number(order.credit_paise) > 0) toast(T("Payment window closed. Held credits return to your balance within 15 minutes.")); } },
     handler: async (response) => {
       if (busy) return;
       busy = true;
@@ -110,8 +112,8 @@ async function startRazorpayPayment(orderPath, orderBody, afterPaid, opts = {}) 
           method: "POST",
           body: { payment_ref: order.payment_ref, ...response },
         });
-        if (verified.status !== "paid") throw new Error(verified.message || "Payment needs Sajilo owner review.");
-        toast("Payment confirmed.");
+        if (verified.status !== "paid") throw new Error(verified.message || T("Payment needs Sajilo owner review."));
+        toast(T("Payment confirmed."));
         await afterPaid();
       } catch (error) {
         toast(error.message);
@@ -120,7 +122,7 @@ async function startRazorpayPayment(orderPath, orderBody, afterPaid, opts = {}) 
       }
     },
   });
-  checkout.on("payment.failed", () => toast("Payment failed. You can try again." + (Number(order.credit_paise) > 0 ? " Any held credits return within 15 minutes." : "")));
+  checkout.on("payment.failed", () => toast(T("Payment failed. You can try again.") + (Number(order.credit_paise) > 0 ? " " + T("Any held credits return within 15 minutes.") : "")));
   checkout.open();
   return "checkout";
 }
@@ -161,24 +163,24 @@ async function refreshSession() {
     sessionRefreshing = false;
   }
 }
-function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 3500); }
+function toast(m) { const t = $("#toast"); t.textContent = TM(m); t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 3500); }
 function icons_() { if (window.lucide) lucide.createIcons(); }
-function show(html) { killMaps(); app.innerHTML = html; icons_(); }
+function show(html) { formDirty = false; killMaps(); app.innerHTML = html; shownLang = I.active; icons_(); }
 function killMaps() { maps.forEach((m) => m.remove()); maps = []; }
-function errBox(m) { return `<div class="err" role="alert"><i data-lucide="triangle-alert"></i> ${esc(m)}</div>`; }
-function retry(m, fn) { show(`<div class="wrap section"><div class="empty">${"<div class='ico'><i data-lucide='cloud-off'></i></div>"}<h2>That did not load</h2><p>${esc(m)}</p><button class="btn" id="retry">Try again</button></div></div>`); $("#retry").onclick = fn; }
+function errBox(m) { return `<div class="err" role="alert"><i data-lucide="triangle-alert"></i> ${esc(TM(m))}</div>`; }
+function retry(m, fn) { show(`<div class="wrap section"><div class="empty">${"<div class='ico'><i data-lucide='cloud-off'></i></div>"}<h2>${T("That did not load")}</h2><p>${esc(m)}</p><button class="btn" id="retry">${T("Try again")}</button></div></div>`); $("#retry").onclick = fn; }
 function skeleton() { show(`<div class="wrap section"><div class="list"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div></div>`); }
 
 function renderNav() {
   const u = S.user, p = location.pathname;
   const a = (h, t, c = "") => `<a href="${h}" data-link class="${c} ${p === h ? "on" : ""}">${t}</a>`;
   let h = "";
-  if (!u) h = a("/login", "Log in") + a("/signup", "Sign up", "cta") + a("/provider/login", "For providers") + a("/contact", "Contact us") + a("/cancellation-refunds", "Cancellation &amp; refunds");
+  if (!u) h = a("/login", T("Log in")) + a("/signup", T("Sign up"), "cta") + a("/provider/login", T("For providers")) + a("/contact", T("Contact us")) + a("/cancellation-refunds", T("Cancellation &amp; refunds"));
   else {
-    if (u.role === "customer") h = a("/home", "Home") + a("/services", "Services") + a("/book", "Book a job") + a("/dashboard", "My bookings") + a("/alerts", "Alerts") + a("/favorites", "Saved") + a("/rewards", "Rewards") + a("/profile", "Profile") + a("/contact", "Contact us");
-    if (u.role === "provider") h = a("/services", "Services") + a("/provider/dashboard", "Provider desk") + a("/schedule", "Schedule") + a("/contact", "Contact us");
-    if (u.role === "admin") h = a("/owner-admin", "Manage") + (u.must_change_password ? "" : a("/schedule", "Schedule") + a("/rewards-settings", "Rewards"));
-    h += `<button id="logout">Log out</button>`;
+    if (u.role === "customer") h = a("/home", T("Home")) + a("/services", T("Services")) + a("/book", T("Book a job")) + a("/dashboard", T("My bookings")) + a("/alerts", T("Alerts")) + a("/favorites", T("Saved")) + a("/rewards", T("Rewards")) + a("/profile", T("Profile")) + a("/contact", T("Contact us"));
+    if (u.role === "provider") h = a("/services", T("Services")) + a("/provider/dashboard", T("Provider desk")) + a("/schedule", T("Schedule")) + a("/contact", T("Contact us"));
+    if (u.role === "admin") h = a("/owner-admin", "Manage") + (u.must_change_password ? "" : a("/schedule", T("Schedule")) + a("/rewards-settings", T("Rewards")));
+    h += `<button id="logout">${T("Log out")}</button>`;
   }
   h += `<a href="${TEL}" class="callnav" aria-label="Call Sajilo help line ${PH}"><i data-lucide="phone"></i> ${PH}</a>`;
   $("#nav").innerHTML = h; icons_();
@@ -194,12 +196,12 @@ function forceLogin() {
   C.reset(); R.reset();
   history.replaceState({}, "", target);
   renderNav();
-  document.title = target === "/owner-admin" ? "Owner sign in — Sajilo" : target === "/provider/login" ? "Provider login — Sajilo" : "Sign in — Sajilo";
+  document.title = (target === "/owner-admin" ? "Owner sign in" : target === "/provider/login" ? T("Provider login") : T("Sign in")) + " — Sajilo";
   if (target === "/owner-admin") owner();
   else authPage(target === "/provider/login" ? "provider" : "customer", "login");
 }
 async function logout() {
-  try { const wasAdmin = S.user.role === "admin"; await api("/auth/logout", { method: "POST" }); await loadSession(); go(wasAdmin ? "/" : "/"); toast("Logged out."); } catch (e) { toast(e.message); }
+  try { const wasAdmin = S.user.role === "admin"; await api("/auth/logout", { method: "POST" }); await loadSession(); go(wasAdmin ? "/" : "/"); toast(T("Logged out.")); } catch (e) { toast(e.message); }
 }
 
 function go(path) { history.pushState({}, "", path); route(); }
@@ -211,7 +213,7 @@ window.addEventListener("popstate", route);
 $("#menuBtn").onclick = () => { const n = $("#nav"); const o = n.classList.toggle("open"); $("#menuBtn").setAttribute("aria-expanded", o); };
 
 async function ensureRef() {
-  if (!S.user) throw new Error("Sign in to view services.");
+  if (!S.user) throw new Error(T("Sign in to view services."));
   if (!S.categoriesFull) { S.categories = await api("/categories"); S.categoriesFull = true; }
   if (!S.locations.length) S.locations = await api("/locations");
   if (S.user.role === "customer") await C.loadFav(true);
@@ -222,8 +224,8 @@ async function ensureApplicationCategories() {
     S.categoriesFull = false;
   }
 }
-const cityOpts = (sel = "", any = "Any city") => `<option value="">${any}</option>` + S.locations.map((c) => `<option ${c === sel ? "selected" : ""}>${esc(c)}</option>`).join("");
-const catOpts = (sel = "", any = "All services") => `<option value="">${any}</option>` + S.categories.map((c) => `<option value="${c.id}" ${String(c.id) === String(sel) ? "selected" : ""}>${esc(c.name)}</option>`).join("");
+const cityOpts = (sel = "", any = T("Any city")) => `<option value="">${any}</option>` + S.locations.map((c) => `<option ${c === sel ? "selected" : ""}>${esc(c)}</option>`).join("");
+const catOpts = (sel = "", any = T("All services")) => `<option value="">${any}</option>` + S.categories.map((c) => `<option value="${c.id}" ${String(c.id) === String(sel) ? "selected" : ""}>${esc(c.name)}</option>`).join("");
 const cityList = () => `<datalist id="cities">${[...new Set([LOCATION, ...S.locations])].map((c) => `<option value="${esc(c)}">`).join("")}</datalist>`;
 
 /* guard + routing */
@@ -237,14 +239,18 @@ function dashboardPath(user = S.user) {
   return user?.role === "admin" ? "/owner-admin" : user?.role === "provider" ? "/provider/dashboard" : "/dashboard";
 }
 async function route() {
+  I.release(); langNote("");
   authRedirecting = false;
   refresher = null; $("#nav").classList.remove("open");
   C.leave(); R.leave();
   const p = location.pathname.replace(/\/+$/, "") || "/";
+  const ownerTool = p === "/owner-admin" || p === "/owner-admin/recover" || p === "/rewards-settings" || (p === "/schedule" && S.user?.role === "admin");
+  I.setForcedEnglish(ownerTool);
+  langNote(ownerTool ? I.TU("Owner tools are shown in English only.") : "");
   renderNav();
   if (!S.user && !PUBLIC_AUTH_PAGES.has(p)) {
     history.replaceState({}, "", "/login");
-    document.title = "Sign in — Sajilo";
+    document.title = T("Sign in") + " — Sajilo";
     return authPage("customer", "login");
   }
   if (S.user && p === "/") {
@@ -253,9 +259,9 @@ async function route() {
   }
   skeleton();
   const f = routes[p];
-  const pageNames = {"/":"Trusted local help in Kalimpong", "/home":"Local help in Kalimpong", "/contact":"Contact us", "/cancellation-refunds":"Cancellation and refunds", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/profile":"My profile", "/favorites":"Saved services and providers", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal", "/schedule":"Schedule", "/alerts":"Alerts", "/rewards":"Rewards and credits", "/rewards-settings":"Referral rewards settings"};
-  document.title = (pageNames[p] || "Page not found") + " — Sajilo";
-  if (!f) return show(`<div class="wrap section"><div class="empty"><div class="ico"><i data-lucide="map-pin-off"></i></div><h2>Wrong turn</h2><p>This page does not exist.</p><a class="btn" href="/" data-link>Back home</a></div></div>`);
+  const pageNamesEn = {"/":"Trusted local help in Kalimpong", "/home":"Local help in Kalimpong", "/contact":"Contact us", "/cancellation-refunds":"Cancellation and refunds", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/profile":"My profile", "/favorites":"Saved services and providers", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal", "/schedule":"Schedule", "/alerts":"Alerts", "/rewards":"Rewards and credits", "/rewards-settings":"Referral rewards settings"};
+  document.title = T(pageNamesEn[p] || "Page not found") + " — Sajilo";
+  if (!f) return show(`<div class="wrap section"><div class="empty"><div class="ico"><i data-lucide="map-pin-off"></i></div><h2>${T("Wrong turn")}</h2><p>${T("This page does not exist.")}</p><a class="btn" href="/" data-link>${T("Back home")}</a></div></div>`);
   try { await f(); } catch (e) { if (!authRedirecting) retry(e.message, route); }
   const hs = location.hash && document.getElementById(location.hash.slice(1));
   if (hs) { hs.scrollIntoView(); hs.focus({ preventScroll: true }); } else { window.scrollTo(0, 0); app.focus({ preventScroll: true }); }
@@ -272,57 +278,57 @@ const FAQ = [
   ["What about refunds?", "Refund amounts, fees and timelines are not published. Before paying, and after any cancellation, message the Sajilo team on WhatsApp with your booking reference and payment ID so they can tell you whether a refund applies, how much and when."],
   ["Who can see my details?", "Your name, phone, address and pin are visible to the Sajilo owner and the approved provider assigned to your booking."],
 ];
-const faqHtml = () => `<div class="faq">${FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}</div>`;
-const howItWorks = () => `<section class="section wrap" id="how" aria-labelledby="how-h"><p class="eyebrow" style="color:var(--red)">Guide</p><h2 id="how-h">How Sajilo works</h2><ol class="steps"><li><h3>Pick a service</h3><p class="muted">Search by trade or name, or tap a category to open the booking form for it.</p></li><li><h3>Drop your pin</h3><p class="muted">Add your address, time and an exact map pin so the provider can find your door.</p></li><li><h3>Owner approves a match</h3><p class="muted">The Sajilo owner assigns an owner-approved provider for that trade.</p></li><li><h3>Work, then confirm</h3><p class="muted">Share your completion code only once the job is done. Then rate the work.</p></li></ol></section>`;
-const trustRow = () => `<ul class="trust-row" aria-label="What you can rely on"><li><i data-lucide="badge-check"></i><span><strong>Owner-approved providers</strong> Reviewed by the Sajilo owner before listing</span></li><li><i data-lucide="star"></i><span><strong>Real reviews only</strong> From completed bookings, never added by us</span></li><li><i data-lucide="activity"></i><span><strong>Track every booking</strong> Status from request to completion</span></li><li><i data-lucide="message-circle"></i><span><strong>Local support</strong> Phone and WhatsApp with a person in Kalimpong</span></li></ul>`;
+const faqHtml = () => `<div class="faq">${FAQ.map(([q, a]) => `<details><summary>${T(q)}</summary><p>${T(a)}</p></details>`).join("")}</div>`;
+const howItWorks = () => `<section class="section wrap" id="how" aria-labelledby="how-h"><p class="eyebrow" style="color:var(--red)">${T("Guide")}</p><h2 id="how-h">${T("How Sajilo works")}</h2><ol class="steps"><li><h3>${T("Pick a service")}</h3><p class="muted">${T("Search by trade or name, or tap a category to open the booking form for it.")}</p></li><li><h3>${T("Drop your pin")}</h3><p class="muted">${T("Add your address, time and an exact map pin so the provider can find your door.")}</p></li><li><h3>${T("Owner approves a match")}</h3><p class="muted">${T("The Sajilo owner assigns an owner-approved provider for that trade.")}</p></li><li><h3>${T("Work, then confirm")}</h3><p class="muted">${T("Share your completion code only once the job is done. Then rate the work.")}</p></li></ol></section>`;
+const trustRow = () => `<ul class="trust-row" aria-label="${T("What you can rely on")}"><li><i data-lucide="badge-check"></i><span><strong>${T("Owner-approved providers")}</strong> ${T("Reviewed by the Sajilo owner before listing")}</span></li><li><i data-lucide="star"></i><span><strong>${T("Real reviews only")}</strong> ${T("From completed bookings, never added by us")}</span></li><li><i data-lucide="activity"></i><span><strong>${T("Track every booking")}</strong> ${T("Status from request to completion")}</span></li><li><i data-lucide="message-circle"></i><span><strong>${T("Local support")}</strong> ${T("Phone and WhatsApp with a person in Kalimpong")}</span></li></ul>`;
 function support() {
-  return `${howItWorks()}<section class="section wrap" id="support" tabindex="-1"><div class="support-grid"><div><p class="eyebrow" style="color:var(--red)">Questions</p><h2>Frequently asked</h2><p class="muted">Still unsure? Talk to the Sajilo team in Kalimpong.</p>
-  <a class="call-card" href="${TEL}"><span class="ico"><i data-lucide="phone-call"></i></span><span><small>Sajilo help line</small><strong>${PH}</strong></span></a>
-  <div class="actions"><a class="btn alt sm" href="/contact" data-link><i data-lucide="life-buoy"></i> Contact us</a><a class="btn alt sm" href="/cancellation-refunds" data-link><i data-lucide="file-text"></i> Cancellation &amp; refunds</a></div></div>${faqHtml()}</div></section>`;
+  return `${howItWorks()}<section class="section wrap" id="support" tabindex="-1"><div class="support-grid"><div><p class="eyebrow" style="color:var(--red)">${T("Questions")}</p><h2>${T("Frequently asked")}</h2><p class="muted">${T("Still unsure? Talk to the Sajilo team in Kalimpong.")}</p>
+  <a class="call-card" href="${TEL}"><span class="ico"><i data-lucide="phone-call"></i></span><span><small>${T("Sajilo help line")}</small><strong>${PH}</strong></span></a>
+  <div class="actions"><a class="btn alt sm" href="/contact" data-link><i data-lucide="life-buoy"></i> ${T("Contact us")}</a><a class="btn alt sm" href="/cancellation-refunds" data-link><i data-lucide="file-text"></i> ${T("Cancellation &amp; refunds")}</a></div></div>${faqHtml()}</div></section>`;
 }
 function catCard(c) {
-  return `<div class="cat-cell reveal" data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}">${C.saveSvcBtn(c)}<a class="card cat-card" href="/book?category_id=${c.id}" data-link data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}"><div class="ico">${catIco(c)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="price">${priceLabel(c)}</span><span class="avail-hint"><i data-lucide="calendar-search"></i> Choose a date to check availability</span><span class="cat-go">Book this <i data-lucide="arrow-right"></i></span></a></div>`;
+  return `<div class="cat-cell reveal" data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}">${C.saveSvcBtn(c)}<a class="card cat-card" href="/book?category_id=${c.id}" data-link data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}"><div class="ico">${catIco(c)}</div><h3>${esc(c.name)}</h3><p class="muted">${orig(esc(c.description))}</p><span class="price">${priceLabel(c)}</span><span class="avail-hint"><i data-lucide="calendar-search"></i> ${T("Choose a date to check availability")}</span><span class="cat-go">${T("Book this")} <i data-lucide="arrow-right"></i></span></a></div>`;
 }
-const searchForm = (id, q = "", city = LOCATION) => `<form class="search big" id="${id}" role="search" aria-label="Search services"><label class="sr-only" for="${id}q">Service or provider name</label><span class="s-ico"><i data-lucide="search"></i></span><input id="${id}q" type="search" value="${esc(q)}" placeholder="Plumber, electrician, a name..." autocomplete="off"><label class="sr-only" for="${id}c">Location</label><span class="s-ico"><i data-lucide="map-pin"></i></span><input id="${id}c" list="cities" value="${esc(city)}" autocomplete="off">${cityList()}<button class="btn" type="submit">Search</button></form>`;
+const searchForm = (id, q = "", city = LOCATION) => `<form class="search big" id="${id}" role="search" aria-label="${T("Search services")}"><label class="sr-only" for="${id}q">${T("Service or provider name")}</label><span class="s-ico"><i data-lucide="search"></i></span><input id="${id}q" type="search" value="${esc(q)}" placeholder="${T("Plumber, electrician, a name...")}" autocomplete="off"><label class="sr-only" for="${id}c">${T("Location")}</label><span class="s-ico"><i data-lucide="map-pin"></i></span><input id="${id}c" list="cities" value="${esc(city)}" autocomplete="off">${cityList()}<button class="btn" type="submit">${T("Search")}</button></form>`;
 const bindSearch = (id) => { $("#" + id).onsubmit = (e) => { e.preventDefault(); const p = new URLSearchParams(); const q = $("#" + id + "q").value.trim(), c = $("#" + id + "c").value.trim(); if (q) p.set("q", q); if (c) p.set("city", c); go("/services" + (p.toString() ? "?" + p : "")); }; };
-const catGrid = () => S.categories.length ? S.categories.map(catCard).join("") : `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="layout-grid"></i></div><h3>Services are being set up</h3><p>Categories will appear here once the owner adds them. Call the help line meanwhile.</p></div>`;
+const catGrid = () => S.categories.length ? S.categories.map(catCard).join("") : `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="layout-grid"></i></div><h3>${T("Services are being set up")}</h3><p>${T("Categories will appear here once the owner adds them. Call the help line meanwhile.")}</p></div>`;
 async function home() {
   await ensureRef();
-  show(`<section class="hero"><div class="wrap"><p class="eyebrow">Local help in ${LOCATION}</p><h1>The right hands,<br><em>one lane away.</em></h1>
-  <p class="lead">Plumbers, electricians, painters and cleaners from your own town, each approved by the Sajilo owner. Track every booking from request to completion.</p>
+  show(`<section class="hero"><div class="wrap"><p class="eyebrow">Local help in ${LOCATION}</p><h1>${T("The right hands,")}<br><em>${T("one lane away.")}</em></h1>
+  <p class="lead">${T("Plumbers, electricians, painters and cleaners from your own town, each approved by the Sajilo owner. Track every booking from request to completion.")}</p>
   ${searchForm("hs")}</div></section>
   <section class="wrap trust-wrap">${trustRow()}</section>
-  <section class="section wrap"><h2>What do you need done?</h2><p class="muted">Tap a service to start booking. Starting prices are indicative; the final price is set on your booking.</p><div class="grid">${catGrid()}</div></section>
-  ${support()}<section class="section wrap"><div class="band"><div><h2>Need to change plans?</h2><p style="margin:0;color:#e9dcc3">Read what cancellation does today, and how refunds are handled.</p></div><a class="btn gold" href="/cancellation-refunds" data-link>Cancellation &amp; refunds</a></div></section>`);
+  <section class="section wrap"><h2>${T("What do you need done?")}</h2><p class="muted">${T("Tap a service to start booking. Starting prices are indicative; the final price is set on your booking.")}</p><div class="grid">${catGrid()}</div></section>
+  ${support()}<section class="section wrap"><div class="band"><div><h2>${T("Need to change plans?")}</h2><p style="margin:0;color:#e9dcc3">${T("Read what cancellation does today, and how refunds are handled.")}</p></div><a class="btn gold" href="/cancellation-refunds" data-link>${T("Cancellation &amp; refunds")}</a></div></section>`);
   bindSearch("hs");
 }
 const waLink = (t) => WA + "?text=" + encodeURIComponent(t);
 function contactPage() {
-  show(`<div class="wrap page-head"><p class="eyebrow" style="color:var(--red)">Support</p><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Contact the Sajilo team</h1><p class="muted lead-sm">Real people in Kalimpong, West Bengal. Messages and calls are answered by the team as they are able; this is not an automated or round-the-clock service.</p></div>
+  show(`<div class="wrap page-head"><p class="eyebrow" style="color:var(--red)">${T("Support")}</p><h1 style="font-size:clamp(2rem,5vw,3.2rem)">${T("Contact the Sajilo team")}</h1><p class="muted lead-sm">${T("Real people in Kalimpong, West Bengal. Messages and calls are answered by the team as they are able; this is not an automated or round-the-clock service.")}</p></div>
   <div class="wrap contact-grid">
-  <a class="contact-card wa" href="${waLink("Hello Sajilo, I need help. Booking reference (if any): ")}" target="_blank" rel="noopener noreferrer"><span class="ico"><i data-lucide="message-circle"></i></span><span><small>WhatsApp the team directly</small><strong>+91 96412 72924</strong><em>Opens WhatsApp. Not an in-app chat.</em></span></a>
-  <a class="contact-card" href="${TEL}"><span class="ico"><i data-lucide="phone-call"></i></span><span><small>Help line</small><strong>${PH}</strong><em>Tap to call.</em></span></a>
-  <section class="card"><h2 style="font-size:1.4rem">Make it quick to help you</h2><ul class="checklist"><li><i data-lucide="hash"></i> Your booking reference from My bookings</li><li><i data-lucide="credit-card"></i> Razorpay payment ID, for any payment or refund question</li><li><i data-lucide="phone"></i> The mobile number on your account</li><li><i data-lucide="map-pin"></i> Your area in Kalimpong</li></ul><p class="muted" style="margin:0">Never share your password with anyone. Share your completion code only with your assigned provider after the job is finished.</p></section>
-  <section class="card"><h2 style="font-size:1.4rem">What support can do</h2><p>Explain a booking status, help with a cancellation, check a payment, or pass a concern to the owner. Support is assistance, not a warranty or guarantee on the work.</p><a class="btn alt sm" href="/cancellation-refunds" data-link>Cancellation &amp; refunds</a></section></div>`);
+  <a class="contact-card wa" href="${waLink("Hello Sajilo, I need help. Booking reference (if any): ")}" target="_blank" rel="noopener noreferrer"><span class="ico"><i data-lucide="message-circle"></i></span><span><small>${T("WhatsApp the team directly")}</small><strong>+91 96412 72924</strong><em>${T("Opens WhatsApp. Not an in-app chat.")}</em></span></a>
+  <a class="contact-card" href="${TEL}"><span class="ico"><i data-lucide="phone-call"></i></span><span><small>${T("Help line")}</small><strong>${PH}</strong><em>${T("Tap to call.")}</em></span></a>
+  <section class="card"><h2 style="font-size:1.4rem">${T("Make it quick to help you")}</h2><ul class="checklist"><li><i data-lucide="hash"></i> ${T("Your booking reference from My bookings")}</li><li><i data-lucide="credit-card"></i> ${T("Razorpay payment ID, for any payment or refund question")}</li><li><i data-lucide="phone"></i> ${T("The mobile number on your account")}</li><li><i data-lucide="map-pin"></i> ${T("Your area in Kalimpong")}</li></ul><p class="muted" style="margin:0">${T("Never share your password with anyone. Share your completion code only with your assigned provider after the job is finished.")}</p></section>
+  <section class="card"><h2 style="font-size:1.4rem">${T("What support can do")}</h2><p>${T("Explain a booking status, help with a cancellation, check a payment, or pass a concern to the owner. Support is assistance, not a warranty or guarantee on the work.")}</p><a class="btn alt sm" href="/cancellation-refunds" data-link>${T("Cancellation &amp; refunds")}</a></section></div>`);
 }
 function policyPage() {
-  show(`<div class="wrap page-head"><p class="eyebrow" style="color:var(--red)">Policy</p><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Cancellation &amp; refunds</h1><p class="muted lead-sm">What Sajilo does today, and what is not yet specified. Read this before paying.</p></div>
+  show(`<div class="wrap page-head"><p class="eyebrow" style="color:var(--red)">${T("Policy")}</p><h1 style="font-size:clamp(2rem,5vw,3.2rem)">${T("Cancellation &amp; refunds")}</h1><p class="muted lead-sm">${T("What Sajilo does today, and what is not yet specified. Read this before paying.")}</p></div>
   <div class="wrap policy">
-  <section class="card pol ok"><span class="tag"><i data-lucide="circle-check"></i> Current behaviour</span><h2>Cancelling a booking</h2><ul><li>Customers can cancel from <strong>My bookings</strong> while a booking is <strong>Pending</strong>, <strong>Approved</strong> or <strong>Accepted</strong>.</li><li><strong>Completed</strong> and already <strong>Cancelled</strong> bookings cannot be cancelled.</li><li>An assigned provider or the Sajilo owner may also cancel a booking; it then shows as Cancelled in your list.</li><li><strong>Cancelling does not automatically issue a refund.</strong></li></ul></section>
-  <section class="card pol warn"><span class="tag"><i data-lucide="circle-help"></i> Confirm with support</span><h2>Refunds, fees and guarantees</h2><ul><li>Refund amounts, cancellation fees and refund timelines have not yet been published. Confirm the terms with Sajilo before paying.</li><li>Workmanship guarantee or warranty terms have not been published. Do not assume a guarantee; ask the team before booking.</li><li>Provider approval is a review by the owner, not a background or identity check.</li><li>Help from support is assistance, not a warranty.</li></ul></section>
-  <section class="card pol"><span class="tag"><i data-lucide="message-circle"></i> What to do</span><h2>Before you pay, or after cancelling</h2><p>Message the Sajilo team on WhatsApp with your <strong>booking reference</strong> and, if you have paid, your <strong>Razorpay payment ID</strong>. The team will tell you whether a refund applies, the amount and the timing for your case.</p><div class="actions"><a class="btn" href="${waLink("Hello Sajilo, refund / cancellation question. Booking reference: , Payment ID: ")}" target="_blank" rel="noopener noreferrer"><i data-lucide="message-circle"></i> WhatsApp +91 96412 72924</a><a class="btn alt" href="/contact" data-link>All contact options</a></div></section></div>`);
+  <section class="card pol ok"><span class="tag"><i data-lucide="circle-check"></i> ${T("Current behaviour")}</span><h2>${T("Cancelling a booking")}</h2><ul><li>Customers can cancel from <strong>${T("My bookings")}</strong> while a booking is <strong>${T("Pending")}</strong>, <strong>${T("Approved")}</strong> or <strong>${T("Accepted")}</strong>.</li><li><strong>${T("Completed")}</strong> and already <strong>${T("Cancelled")}</strong> bookings cannot be cancelled.</li><li>${T("An assigned provider or the Sajilo owner may also cancel a booking; it then shows as Cancelled in your list.")}</li><li><strong>${T("Cancelling does not automatically issue a refund.")}</strong></li></ul></section>
+  <section class="card pol warn"><span class="tag"><i data-lucide="circle-help"></i> ${T("Confirm with support")}</span><h2>${T("Refunds, fees and guarantees")}</h2><ul><li>${T("Refund amounts, cancellation fees and refund timelines have not yet been published. Confirm the terms with Sajilo before paying.")}</li><li>${T("Workmanship guarantee or warranty terms have not been published. Do not assume a guarantee; ask the team before booking.")}</li><li>${T("Provider approval is a review by the owner, not a background or identity check.")}</li><li>${T("Help from support is assistance, not a warranty.")}</li></ul></section>
+  <section class="card pol"><span class="tag"><i data-lucide="message-circle"></i> ${T("What to do")}</span><h2>${T("Before you pay, or after cancelling")}</h2><p>Message the Sajilo team on WhatsApp with your <strong>booking reference</strong> and, if you have paid, your <strong>Razorpay payment ID</strong>. The team will tell you whether a refund applies, the amount and the timing for your case.</p><div class="actions"><a class="btn" href="${waLink("Hello Sajilo, refund / cancellation question. Booking reference: , Payment ID: ")}" target="_blank" rel="noopener noreferrer"><i data-lucide="message-circle"></i> WhatsApp +91 96412 72924</a><a class="btn alt" href="/contact" data-link>${T("All contact options")}</a></div></section></div>`);
 }
 
 /* SERVICES */
 async function services() {
   await ensureRef();
   const q = new URLSearchParams(location.search);
-  show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Services &amp; providers</h1><p class="muted">Search owner-approved local tradespeople by service, name or location. Tap a service to book it.</p>
-  <form class="filters" id="f" role="search"><div><label for="q">Search</label><input id="q" type="search" value="${esc(q.get("q") || "")}" placeholder="Service or provider name"></div>
-  <div><label for="city">Location</label><input id="city" list="cities" value="${esc(q.get("city") || "")}" placeholder="${LOCATION}">${cityList()}</div>
-  <div><label for="cat">Service</label><select id="cat">${catOpts(q.get("category_id"))}</select></div></form>
-  <div class="grid" id="cats">${catGrid()}</div><p class="muted" id="catsEmpty" hidden role="status">No service names match this search. Providers matching it are listed below.</p></div>
-  <div class="wrap section"><h2>Owner-approved providers</h2><p class="muted" id="pcount" role="status"></p><div id="plist" class="grid"></div></div>${support()}`);
+  show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">${T("Services &amp; providers")}</h1><p class="muted">${T("Search owner-approved local tradespeople by service, name or location. Tap a service to book it.")}</p>
+  <form class="filters" id="f" role="search"><div><label for="q">${T("Search")}</label><input id="q" type="search" value="${esc(q.get("q") || "")}" placeholder="${T("Service or provider name")}"></div>
+  <div><label for="city">${T("Location")}</label><input id="city" list="cities" value="${esc(q.get("city") || "")}" placeholder="${LOCATION}">${cityList()}</div>
+  <div><label for="cat">${T("Service")}</label><select id="cat">${catOpts(q.get("category_id"))}</select></div></form>
+  <div class="grid" id="cats">${catGrid()}</div><p class="muted" id="catsEmpty" hidden role="status">${T("No service names match this search. Providers matching it are listed below.")}</p></div>
+  <div class="wrap section"><h2>${T("Owner-approved providers")}</h2><p class="muted" id="pcount" role="status"></p><div id="plist" class="grid"></div></div>${support()}`);
   let t, seq = 0;
   const filterCats = () => {
     const term = $("#q").value.trim().toLowerCase(), cat = $("#cat").value; let n = 0;
@@ -341,9 +347,9 @@ async function services() {
       $("#pcount").textContent = list.length ? list.length + " provider" + (list.length > 1 ? "s" : "") + " found" : "";
       if (!list.length) {
         const filtered = p.toString();
-        box.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="${filtered ? "search-x" : "users-round"}"></i></div><h3>${filtered ? "No providers match yet" : "No providers listed yet"}</h3><p>${filtered ? "Try another city or service, or clear the filters." : "We only list real, owner-approved tradespeople. The first approvals will appear here soon. You can still place a booking and our team will find you a match."}</p><div class="actions" style="justify-content:center"><a class="btn" href="/book" data-link>Book a job</a><a class="btn alt" href="/provider/register" data-link>Join as provider</a></div></div>`;
-      } else box.innerHTML = list.map((x) => `<article class="card prov-card">${C.saveProvBtn(x)}${x.profile_photo ? `<img src="${photoUrl(x.profile_photo)}" alt="${esc(x.name)}" width="72" height="72" loading="lazy" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : `<div class="ico">${catIco(S.categories.find((c) => c.id === x.category_id))}</div>`}<h3>${esc(x.name)}</h3><p class="pbadges"><span class="okbadge" title="Approved by the Sajilo owner after reviewing submitted details. Not a background or identity check."><i data-lucide="badge-check"></i> Owner-approved</span>${x.membership_active ? ` <span class="badge s-Completed" style="font-size:.7rem">Member</span>` : ""}</p><p class="muted">${esc(x.category_name)} &middot; ${esc(x.city)}<br>${Number(x.experience)} yrs experience<br>${Number(x.rating_count) > 0 && x.avg_rating != null ? `<span class="rating"><i data-lucide="star"></i> <strong>${Number(x.avg_rating).toFixed(1)}</strong> / 5</span> from ${Number(x.rating_count)} completed-job review${Number(x.rating_count) > 1 ? "s" : ""}` : "No reviews yet"}</p><p>${esc(x.bio)}</p>${(x.work_photos || []).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${x.work_photos.map((id) => `<a href="${photoUrl(id)}" target="_blank" rel="noopener"><img src="${photoUrl(id)}" alt="Work by ${esc(x.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover"></a>`).join("")}</div>` : ""}<a class="btn sm" href="/book?provider_id=${x.id}&category_id=${x.category_id}" data-link>Book ${esc(x.name.split(" ")[0])}</a><p class="avail-hint" style="margin:8px 0 0"><i data-lucide="calendar-search"></i> Choose a date to check availability</p></article>`).join("");
-    } catch (e) { if (my !== seq || !box.isConnected) return; box.innerHTML = `<div style="grid-column:1/-1">${errBox(e.message)}<button class="btn" id="r2">Retry</button></div>`; $("#r2").onclick = load; }
+        box.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="${filtered ? "search-x" : "users-round"}"></i></div><h3>${filtered ? T("No providers match yet") : T("No providers listed yet")}</h3><p>${filtered ? T("Try another city or service, or clear the filters.") : T("We only list real, owner-approved tradespeople. The first approvals will appear here soon. You can still place a booking and our team will find you a match.")}</p><div class="actions" style="justify-content:center"><a class="btn" href="/book" data-link>${T("Book a job")}</a><a class="btn alt" href="/provider/register" data-link>${T("Join as provider")}</a></div></div>`;
+      } else box.innerHTML = list.map((x) => `<article class="card prov-card">${C.saveProvBtn(x)}${x.profile_photo ? `<img src="${photoUrl(x.profile_photo)}" alt="${esc(x.name)}" width="72" height="72" loading="lazy" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : `<div class="ico">${catIco(S.categories.find((c) => c.id === x.category_id))}</div>`}<h3>${esc(x.name)}</h3><p class="pbadges"><span class="okbadge" title="${T("Approved by the Sajilo owner after reviewing submitted details. Not a background or identity check.")}"><i data-lucide="badge-check"></i> ${T("Owner-approved")}</span>${x.membership_active ? ` <span class="badge s-Completed" style="font-size:.7rem">${T("Member")}</span>` : ""}</p><p class="muted">${esc(x.category_name)} &middot; ${esc(x.city)}<br>${Number(x.experience)} yrs experience<br>${Number(x.rating_count) > 0 && x.avg_rating != null ? `<span class="rating"><i data-lucide="star"></i> <strong>${Number(x.avg_rating).toFixed(1)}</strong> / 5</span> from ${Number(x.rating_count)} completed-job review${Number(x.rating_count) > 1 ? "s" : ""}` : T("No reviews yet")}</p><p>${orig(esc(x.bio))}</p>${(x.work_photos || []).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${x.work_photos.map((id) => `<a href="${photoUrl(id)}" target="_blank" rel="noopener"><img src="${photoUrl(id)}" alt="Work by ${esc(x.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover"></a>`).join("")}</div>` : ""}<a class="btn sm" href="/book?provider_id=${x.id}&category_id=${x.category_id}" data-link>Book ${esc(x.name.split(" ")[0])}</a><p class="avail-hint" style="margin:8px 0 0"><i data-lucide="calendar-search"></i> ${T("Choose a date to check availability")}</p></article>`).join("");
+    } catch (e) { if (my !== seq || !box.isConnected) return; box.innerHTML = `<div style="grid-column:1/-1">${errBox(e.message)}<button class="btn" id="r2">${T("Retry")}</button></div>`; $("#r2").onclick = load; }
     icons_();
   };
   $("#f").onsubmit = (e) => e.preventDefault();
@@ -354,16 +360,16 @@ async function services() {
 /* AUTH */
 function authPage(role, mode) {
   const prov = role === "provider", signup = mode === "signup";
-  const title = prov ? (signup ? "Apply as a provider" : "Provider log in") : signup ? "Create your account" : "Welcome back";
-  const alt = prov ? (signup ? `Already approved? <a href="/provider/login" data-link>Log in</a>` : `New here? <a href="/provider/register" data-link>Apply to join</a>`) : signup ? `Have an account? <a href="/login" data-link>Log in</a>` : `New to Sajilo? <a href="/signup" data-link>Sign up</a>`;
-  const extra = prov && signup ? `<div class="row2"><div class="field"><label for="city">Location</label><input id="city" list="cities" value="${LOCATION}" required>${cityList()}</div><div class="field"><label for="cat">Your trade</label><select id="cat" required>${catOpts("", "Choose a trade")}</select></div></div>
-  <div class="field"><label for="exp">Years of experience</label><input id="exp" type="number" min="0" max="60" required></div><div class="field"><label for="bio">About your work</label><textarea id="bio" rows="3" required></textarea></div>` : "";
-  show(`<div class="auth card" style="padding:28px"><p class="eyebrow" style="color:var(--red)">${prov ? "Sajilo for providers" : "Sajilo"}</p><h1 style="font-size:2.2rem">${title}</h1>${prov && signup ? `<div class="note">Applications are reviewed by our team. You can log in once approved.</div>` : ""}<div id="msg"></div>
-  <form id="af" novalidate>${signup ? `<div class="field"><label for="name">Full name</label><input id="name" autocomplete="name" required></div><div class="field"><label for="mobile">Mobile number</label><input id="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div>` : ""}
-  ${signup ? `<div class="field"><label for="email">Email${prov ? "" : " (optional)"}</label><input id="email" type="email" autocomplete="email" ${prov ? "required" : ""}></div>` : `<div class="field"><label for="email">Mobile number or email</label><input id="email" type="text" autocomplete="username" placeholder="98XXXXXXXX" required></div>`}
-  <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="${signup ? "new-password" : "current-password"}" required></div>${extra}
-   ${signup && !prov ? R.signupHtml() : ""}${signup ? `<p class="muted">Read our <a href="/privacy-policy">Privacy Policy</a> to understand how we use your account and service details.</p>` : ""}
-   <button class="btn" style="width:100%" type="submit">${signup ? (prov ? "Submit application" : "Create account") : "Log in"}</button></form>${signup ? "" : `<p style="margin:12px 0 0"><a href="${prov ? "/provider/forgot-password" : "/forgot-password"}" data-link>Forgot password?</a></p>`}<p style="margin-bottom:0">${alt}</p></div>`);
+  const title = prov ? (signup ? T("Apply as a provider") : T("Provider log in")) : signup ? T("Create your account") : T("Welcome back");
+  const alt = prov ? (signup ? `Already approved? <a href="/provider/login" data-link>${T("Log in")}</a>` : `New here? <a href="/provider/register" data-link>${T("Apply to join")}</a>`) : signup ? `Have an account? <a href="/login" data-link>${T("Log in")}</a>` : `New to Sajilo? <a href="/signup" data-link>${T("Sign up")}</a>`;
+  const extra = prov && signup ? `<div class="row2"><div class="field"><label for="city">${T("Location")}</label><input id="city" list="cities" value="${LOCATION}" required>${cityList()}</div><div class="field"><label for="cat">${T("Your trade")}</label><select id="cat" required>${catOpts("", T("Choose a trade"))}</select></div></div>
+  <div class="field"><label for="exp">${T("Years of experience")}</label><input id="exp" type="number" min="0" max="60" required></div><div class="field"><label for="bio">${T("About your work")}</label><textarea id="bio" rows="3" required></textarea></div>` : "";
+  show(`<div class="auth card" style="padding:28px"><p class="eyebrow" style="color:var(--red)">${prov ? T("Sajilo for providers") : "Sajilo"}</p><h1 style="font-size:2.2rem">${title}</h1>${prov && signup ? `<div class="note">${T("Applications are reviewed by our team. You can log in once approved.")}</div>` : ""}<div id="msg"></div>
+  <form id="af" novalidate>${signup ? `<div class="field"><label for="name">${T("Full name")}</label><input id="name" autocomplete="name" required></div><div class="field"><label for="mobile">${T("Mobile number")}</label><input id="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div>` : ""}
+  ${signup ? `<div class="field"><label for="email">Email${prov ? "" : " (optional)"}</label><input id="email" type="email" autocomplete="email" ${prov ? "required" : ""}></div>` : `<div class="field"><label for="email">${T("Mobile number or email")}</label><input id="email" type="text" autocomplete="username" placeholder="98XXXXXXXX" required></div>`}
+  <div class="field"><label for="pw">${T("Password")}</label><input id="pw" type="password" autocomplete="${signup ? "new-password" : "current-password"}" required></div>${extra}
+   ${signup && !prov ? R.signupHtml() : ""}${signup ? `<p class="muted">${T("Read our")} <a href="/privacy-policy">${T("Privacy Policy")}</a> ${T("to understand how we use your account and service details.")}</p>` : ""}
+   <button class="btn" style="width:100%" type="submit">${signup ? (prov ? T("Submit application") : T("Create account")) : T("Log in")}</button></form>${signup ? "" : `<p style="margin:12px 0 0"><a href="${prov ? "/provider/forgot-password" : "/forgot-password"}" data-link>${T("Forgot password?")}</a></p>`}<p style="margin-bottom:0">${alt}</p></div>`);
   if (signup && !prov) R.bindSignup();
   $("#af").onsubmit = async (e) => {
     e.preventDefault(); if (busy) return; const v = (i) => ($("#" + i) ? $("#" + i).value.trim() : "");
@@ -374,8 +380,8 @@ function authPage(role, mode) {
       else body = { identifier: v("email"), password: $("#pw").value, role };
       const r = await api(signup ? "/auth/register" : "/auth/login", { method: "POST", body });
       await loadSession();
-      if (signup && prov) return show(`<div class="auth"><div class="empty"><div class="ico"><i data-lucide="clipboard-check"></i></div><h2>Application submitted</h2><p>${esc(r.message || "Our team will review your details. You will be able to log in once approved.")}</p><a class="btn" href="/" data-link>Back home</a></div></div>`);
-      toast(signup ? "Welcome to Sajilo." : "Logged in.");
+      if (signup && prov) return show(`<div class="auth"><div class="empty"><div class="ico"><i data-lucide="clipboard-check"></i></div><h2>${T("Application submitted")}</h2><p>${esc(r.message || T("Our team will review your details. You will be able to log in once approved."))}</p><a class="btn" href="/" data-link>${T("Back home")}</a></div></div>`);
+      toast(signup ? T("Welcome to Sajilo.") : T("Logged in."));
       go(prov ? "/provider/dashboard" : "/dashboard");
     } catch (er) { $("#msg").innerHTML = errBox(er.message); icons_(); } finally { busy = false; btn.disabled = false; }
   };
@@ -383,16 +389,16 @@ function authPage(role, mode) {
 
 function resetPage(role) {
   const back = role === "provider" ? "/provider/login" : "/login";
-  show(`<div class="auth card" style="padding:28px"><h1 style="font-size:2rem">Reset password</h1><div class="note">Enter your mobile number and tap <strong>Send code on WhatsApp</strong>. The 6-digit code is valid for 10 minutes. Not received? Message Sajilo admin on WhatsApp: <a href="${WA}" target="_blank" rel="noopener noreferrer">+91 96412 72924</a>.</div><div id="msg"></div>
-  <form id="rf"><div class="field"><label for="ri">Mobile number or email</label><input id="ri" required autocomplete="username"></div><button type="button" class="btn alt" id="sendcode" style="margin-bottom:14px">Send code on WhatsApp</button><div class="field"><label for="rc">Reset code</label><input id="rc" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div><div class="field"><label for="rp">New password (min 8 characters)</label><input id="rp" type="password" autocomplete="new-password" required></div><button class="btn" style="width:100%">Change password</button></form><p style="margin-bottom:0"><a href="${back}" data-link>Back to log in</a></p></div>`);
+  show(`<div class="auth card" style="padding:28px"><h1 style="font-size:2rem">${T("Reset password")}</h1><div class="note">Enter your mobile number and tap <strong>${T("Send code on WhatsApp")}</strong>. The 6-digit code is valid for 10 minutes. Not received? Message Sajilo admin on WhatsApp: <a href="${WA}" target="_blank" rel="noopener noreferrer">+91 96412 72924</a>.</div><div id="msg"></div>
+  <form id="rf"><div class="field"><label for="ri">${T("Mobile number or email")}</label><input id="ri" required autocomplete="username"></div><button type="button" class="btn alt" id="sendcode" style="margin-bottom:14px">${T("Send code on WhatsApp")}</button><div class="field"><label for="rc">${T("Reset code")}</label><input id="rc" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required></div><div class="field"><label for="rp">${T("New password (min 8 characters)")}</label><input id="rp" type="password" autocomplete="new-password" required></div><button class="btn" style="width:100%">${T("Change password")}</button></form><p style="margin-bottom:0"><a href="${back}" data-link>${T("Back to log in")}</a></p></div>`);
   $("#sendcode").onclick = async (e) => {
-    const id = $("#ri").value.trim(); if (!id) return toast("Enter your mobile number first."); if (busy) return; busy = true; const b = e.currentTarget; b.disabled = true;
+    const id = $("#ri").value.trim(); if (!id) return toast(T("Enter your mobile number first.")); if (busy) return; busy = true; const b = e.currentTarget; b.disabled = true;
     try { const r = await api("/auth/reset/request", { method: "POST", body: { identifier: id, role } }); $("#msg").innerHTML = `<div class="note">${esc(r.message)}</div>`; $("#rc").focus(); }
     catch (er) { $("#msg").innerHTML = errBox(er.message); icons_(); } finally { busy = false; setTimeout(() => (b.disabled = false), 30000); }
   };
   $("#rf").onsubmit = async (e) => {
     e.preventDefault(); if (busy) return; busy = true; const b = e.submitter; b.disabled = true;
-    try { await api("/auth/reset", { method: "POST", body: { identifier: $("#ri").value.trim(), role, code: $("#rc").value.trim(), new_password: $("#rp").value } }); toast("Password changed. Please log in."); go(back); }
+    try { await api("/auth/reset", { method: "POST", body: { identifier: $("#ri").value.trim(), role, code: $("#rc").value.trim(), new_password: $("#rp").value } }); toast(T("Password changed. Please log in.")); go(back); }
     catch (er) { $("#msg").innerHTML = errBox(er.message); icons_(); } finally { busy = false; b.disabled = false; }
   };
 }
@@ -409,7 +415,7 @@ function recoverPage() {
 /* BOOK */
 async function book() {
   if (!S.user || S.user.role !== "customer") {
-    return show(`<div class="auth"><div class="empty"><div class="ico"><i data-lucide="lock-keyhole"></i></div><h2>${S.user ? "Customers only" : "Log in to book"}</h2><p>${S.user ? "Booking is for customer accounts." : "Create a free customer account so you can track your booking."}</p>${S.user ? "" : `<div class="actions" style="justify-content:center"><a class="btn" href="/login" data-link id="nl">Log in</a><a class="btn alt" href="/signup" data-link>Sign up</a></div>`}</div></div>`);
+    return show(`<div class="auth"><div class="empty"><div class="ico"><i data-lucide="lock-keyhole"></i></div><h2>${S.user ? T("Customers only") : T("Log in to book")}</h2><p>${S.user ? T("Booking is for customer accounts.") : T("Create a free customer account so you can track your booking.")}</p>${S.user ? "" : `<div class="actions" style="justify-content:center"><a class="btn" href="/login" data-link id="nl">${T("Log in")}</a><a class="btn alt" href="/signup" data-link>${T("Sign up")}</a></div>`}</div></div>`);
   }
   await ensureRef();
   const q = new URLSearchParams(location.search); let pin = null, marker = null, provs = [];
@@ -421,19 +427,19 @@ async function book() {
     q.set("category_id", ro.category_id);
     if (ro.provider_id && ro.provider_available) q.set("provider_id", ro.provider_id); else q.delete("provider_id");
   }
-  show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Book a job</h1><p class="muted">Final price is confirmed by your provider after our team approves the booking.</p>
+  show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">${T("Book a job")}</h1><p class="muted">${T("Final price is confirmed by your provider after our team approves the booking.")}</p>
   ${ro ? C.reorderNote(ro) : ""}<form id="bf" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start" novalidate><div class="card"><div id="msg"></div>
-  <div class="field"><label for="cat">Service</label><select id="cat" required>${catOpts(q.get("category_id"), "Choose a service")}</select><small class="muted" id="pr"></small></div>
-  <div class="field"><label for="prov">Preferred provider (optional)</label><select id="prov"></select><div id="pe"></div></div>
-  <div class="row2"><div class="field"><label for="city">Location</label><input id="city" list="cities" value="${LOCATION}" required>${cityList()}</div><div class="field"><label for="phone">Contact phone</label><input id="phone" type="tel" value="${esc(S.user.mobile || "")}" required></div></div>
-  <div class="field"><label for="wphone">WhatsApp number for booking updates</label><input id="wphone" type="tel" value="${esc(S.user.mobile || "")}" placeholder="98XXXXXXXX"><small class="muted">Add the number that can receive WhatsApp messages.</small></div>
-   <div class="field"><label style="display:flex;gap:10px;align-items:flex-start"><input id="waok" type="checkbox" style="width:auto;margin-top:4px"><span>Yes, message me when this booking request is received and send later status updates.</span></label></div>
-  <div class="field"><label for="addr">Address / landmark</label><input id="addr" required></div>
+  <div class="field"><label for="cat">${T("Service")}</label><select id="cat" required>${catOpts(q.get("category_id"), T("Choose a service"))}</select><small class="muted" id="pr"></small></div>
+  <div class="field"><label for="prov">${T("Preferred provider (optional)")}</label><select id="prov"></select><div id="pe"></div></div>
+  <div class="row2"><div class="field"><label for="city">${T("Location")}</label><input id="city" list="cities" value="${LOCATION}" required>${cityList()}</div><div class="field"><label for="phone">${T("Contact phone")}</label><input id="phone" type="tel" value="${esc(S.user.mobile || "")}" required></div></div>
+  <div class="field"><label for="wphone">${T("WhatsApp number for booking updates")}</label><input id="wphone" type="tel" value="${esc(S.user.mobile || "")}" placeholder="98XXXXXXXX"><small class="muted">${T("Add the number that can receive WhatsApp messages.")}</small></div>
+   <div class="field"><label style="display:flex;gap:10px;align-items:flex-start"><input id="waok" type="checkbox" style="width:auto;margin-top:4px"><span>${T("Yes, message me when this booking request is received and send later status updates.")}</span></label></div>
+  <div class="field"><label for="addr">${T("Address / landmark")}</label><input id="addr" required></div>
   <div class="field" id="slotBox"></div>
-  <div class="field"><label for="notes">Notes (optional)</label><textarea id="notes" rows="3"></textarea></div></div>
-  <div class="card"><h3>Pin your location</h3><p class="muted" id="mi">Map centred on ${LOCATION}. Click the map or drag the pin to choose your exact address. Nothing is selected until you place the pin.</p>
-  <div id="map" class="map" aria-label="Map to choose job location"></div><div class="row2" style="margin-top:12px"><div class="field"><label for="lat">Latitude</label><input id="lat" inputmode="decimal" placeholder="27.0594"></div><div class="field"><label for="lng">Longitude</label><input id="lng" inputmode="decimal" placeholder="88.4695"></div></div><div class="actions"><button type="button" class="btn alt sm" id="setc"><i data-lucide="crosshair"></i> Set pin from coordinates</button></div><div class="actions"><button type="button" class="btn alt sm" id="geo"><i data-lucide="locate-fixed"></i> Use my location</button><span id="ps" class="muted" role="status">No pin placed yet.</span></div>
-  <p class="muted" id="slotSum" role="status" style="margin:14px 0 0">No time chosen yet.</p><button class="btn" style="width:100%;margin-top:8px" type="submit" id="bkSubmit" disabled>Request booking</button></div></form></div>`);
+  <div class="field"><label for="notes">${T("Notes (optional)")}</label><textarea id="notes" rows="3"></textarea></div></div>
+  <div class="card"><h3>${T("Pin your location")}</h3><p class="muted" id="mi">Map centred on ${LOCATION}. Click the map or drag the pin to choose your exact address. Nothing is selected until you place the pin.</p>
+  <div id="map" class="map" aria-label="${T("Map to choose job location")}"></div><div class="row2" style="margin-top:12px"><div class="field"><label for="lat">${T("Latitude")}</label><input id="lat" inputmode="decimal" placeholder="27.0594"></div><div class="field"><label for="lng">${T("Longitude")}</label><input id="lng" inputmode="decimal" placeholder="88.4695"></div></div><div class="actions"><button type="button" class="btn alt sm" id="setc"><i data-lucide="crosshair"></i> ${T("Set pin from coordinates")}</button></div><div class="actions"><button type="button" class="btn alt sm" id="geo"><i data-lucide="locate-fixed"></i> ${T("Use my location")}</button><span id="ps" class="muted" role="status">${T("No pin placed yet.")}</span></div>
+  <p class="muted" id="slotSum" role="status" style="margin:14px 0 0">${T("No time chosen yet.")}</p><button class="btn" style="width:100%;margin-top:8px" type="submit" id="bkSubmit" disabled>${T("Request booking")}</button></div></form></div>`);
   const map = L.map("map").setView([27.0594, 88.4695], 13); maps.push(map);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
   const setPin = (ll, z) => {
@@ -442,32 +448,32 @@ async function book() {
     $("#lat").value = pin.lat.toFixed(6); $("#lng").value = pin.lng.toFixed(6); $("#ps").textContent = `Pin set: ${pin.lat.toFixed(5)}, ${pin.lng.toFixed(5)}`; if (z) map.setView(ll, 16);
   };
   map.on("click", (e) => setPin(e.latlng));
-  $("#setc").onclick = () => { const la = parseFloat($("#lat").value), ln = parseFloat($("#lng").value); if (!isFinite(la) || !isFinite(ln) || la < -90 || la > 90 || ln < -180 || ln > 180) { $("#msg").innerHTML = errBox("Enter latitude between -90 and 90 and longitude between -180 and 180."); icons_(); return; } $("#msg").innerHTML = ""; setPin({ lat: la, lng: ln }, true); };
+  $("#setc").onclick = () => { const la = parseFloat($("#lat").value), ln = parseFloat($("#lng").value); if (!isFinite(la) || !isFinite(ln) || la < -90 || la > 90 || ln < -180 || ln > 180) { $("#msg").innerHTML = errBox(T("Enter latitude between -90 and 90 and longitude between -180 and 180.")); icons_(); return; } $("#msg").innerHTML = ""; setPin({ lat: la, lng: ln }, true); };
   $("#geo").onclick = () => {
-    if (!navigator.geolocation) return ($("#msg").innerHTML = errBox("Your browser does not support geolocation. Click the map instead."), icons_());
-    navigator.geolocation.getCurrentPosition((p) => { $("#msg").innerHTML = ""; setPin({ lat: p.coords.latitude, lng: p.coords.longitude }, true); }, (er) => { $("#msg").innerHTML = errBox(er.code === 1 ? "Location permission was denied. Allow it in your browser or click the map." : er.code === 3 ? "Finding your location timed out. Try again or click the map." : "Your location is unavailable. Click the map instead."); icons_(); }, { enableHighAccuracy: true, timeout: 12000 });
+    if (!navigator.geolocation) return ($("#msg").innerHTML = errBox(T("Your browser does not support geolocation. Click the map instead.")), icons_());
+    navigator.geolocation.getCurrentPosition((p) => { $("#msg").innerHTML = ""; setPin({ lat: p.coords.latitude, lng: p.coords.longitude }, true); }, (er) => { $("#msg").innerHTML = errBox(er.code === 1 ? T("Location permission was denied. Allow it in your browser or click the map.") : er.code === 3 ? T("Finding your location timed out. Try again or click the map.") : T("Your location is unavailable. Click the map instead.")); icons_(); }, { enableHighAccuracy: true, timeout: 12000 });
   };
   const picker = SJ.slotPicker($("#slotBox"), {
     getCat: () => $("#cat") ? $("#cat").value : "", getProv: () => $("#prov") ? $("#prov").value : "",
-    onChange: (sl) => { const b = $("#bkSubmit"), m = $("#slotSum"); if (!b) return; b.disabled = !sl; m.textContent = sl ? "Chosen: " + fmt(sl.start_at) + " IST" + (sl.provider_name ? " with " + sl.provider_name : "") + ". Not held until you send the request." : "No time chosen yet."; },
+    onChange: (sl) => { const b = $("#bkSubmit"), m = $("#slotSum"); if (!b) return; b.disabled = !sl; if (!sl) { m.textContent = T("No time chosen yet."); return; } m.innerHTML = sl.provider_name ? T("Chosen: {when} IST with {provider}. Not held until you send the request.", { when: esc(fmt(sl.start_at)), provider: orig(esc(sl.provider_name), { noTag: true }) }) : esc(T("Chosen: {when} IST. Not held until you send the request.", { when: fmt(sl.start_at) })); },
   });
   let provSeq = 0;
   let provLoading = false;
   const loadProv = async () => {
     const my = ++provSeq; provLoading = true;
-    const ps = $("#prov"); ps.innerHTML = `<option value="" selected>No preference — let Sajilo match</option>`; ps.value = ""; ps.disabled = true;
+    const ps = $("#prov"); ps.innerHTML = `<option value="" selected>${T("No preference — let Sajilo match")}</option>`; ps.value = ""; ps.disabled = true;
     picker.refresh();
     const c = $("#cat").value, cur = q.get("provider_id"); const cat = S.categories.find((x) => String(x.id) === c);
-    $("#pr").textContent = cat ? (Number(cat.base_price) > 0 ? `Starting from ${inr(cat.base_price)} (indicative)` : "Request a quote: the final price is set on your booking.") : "";
+    $("#pr").textContent = cat ? (Number(cat.base_price) > 0 ? `Starting from ${inr(cat.base_price)} (indicative)` : T("Request a quote: the final price is set on your booking.")) : "";
     let perr = "", list = []; try { list = c ? await api("/providers?category_id=" + c) : []; } catch (e) { list = []; perr = e.message; }
     if (my !== provSeq || !$("#prov")) return;
     provLoading = false; $("#prov").disabled = false;
     provs = list;
     const lost = cur && !perr && !provs.some((p) => String(p.id) === cur);
     if (lost || (cur && perr)) q.delete("provider_id");
-    $("#pe").innerHTML = (perr ? errBox("Could not load providers: " + perr + (cur ? " Your preferred provider could not be confirmed, so this request is set to No preference." : " You can still book without a preference.")) : "")
-      + (lost ? `<div class="note warn-line" role="status"><i data-lucide="triangle-alert"></i> Your chosen provider is no longer available for this service. This request is set to No preference; Sajilo will match an owner-approved provider.</div>` : ""); icons_();
-    $("#prov").innerHTML = `<option value="">No preference — let Sajilo match</option>` + provs.map((p) => `<option value="${p.id}" ${String(p.id) === cur ? "selected" : ""}>${esc(p.name)} (${esc(p.city)})</option>`).join("");
+    $("#pe").innerHTML = (perr ? errBox(T("Could not load providers: {error}", { error: TM(perr) }) + " " + (cur ? T("Your preferred provider could not be confirmed, so this request is set to No preference.") : T("You can still book without a preference."))) : "")
+      + (lost ? `<div class="note warn-line" role="status"><i data-lucide="triangle-alert"></i> ${T("Your chosen provider is no longer available for this service. This request is set to No preference; Sajilo will match an owner-approved provider.")}</div>` : ""); icons_();
+    $("#prov").innerHTML = `<option value="">${T("No preference — let Sajilo match")}</option>` + provs.map((p) => `<option value="${p.id}" ${String(p.id) === cur ? "selected" : ""}>${esc(p.name)} (${esc(p.city)})</option>`).join("");
     const keep = q.get("provider_id"); $("#prov").value = keep && provs.some((p) => String(p.id) === keep) ? keep : "";
     picker.refresh();
   };
@@ -482,13 +488,13 @@ async function book() {
   $("#bf").onsubmit = async (e) => {
     e.preventDefault(); if (busy) return; const v = (i) => $("#" + i).value.trim();
     const fail = (m) => { $("#msg").innerHTML = errBox(m); icons_(); $("#msg").scrollIntoView({ block: "center" }); };
-    if (provLoading) return fail("Providers are still loading. Wait a moment, then choose a time.");
+    if (provLoading) return fail(T("Providers are still loading. Wait a moment, then choose a time."));
     const slot = picker.selected(), provNow = $("#prov").value;
-    if (slot && (String(slot.category_id) !== v("cat") || (provNow && slot.provider_id != null && String(slot.provider_id) !== provNow))) { picker.refresh(); return fail("Your service or provider changed. Choose a time again."); }
-    if (!v("cat") || !v("city") || !v("phone") || !v("addr")) return fail("Please fill in service, city, phone and address.");
-    if (!slot) return fail("Choose a date, then pick one of the open times.");
-    if ($("#waok").checked && !v("wphone")) return fail("Enter a WhatsApp number or untick WhatsApp updates.");
-    if (!pin) return fail("Place the pin on the map so your provider can find you.");
+    if (slot && (String(slot.category_id) !== v("cat") || (provNow && slot.provider_id != null && String(slot.provider_id) !== provNow))) { picker.refresh(); return fail(T("Your service or provider changed. Choose a time again.")); }
+    if (!v("cat") || !v("city") || !v("phone") || !v("addr")) return fail(T("Please fill in service, city, phone and address."));
+    if (!slot) return fail(T("Choose a date, then pick one of the open times."));
+    if ($("#waok").checked && !v("wphone")) return fail(T("Enter a WhatsApp number or untick WhatsApp updates."));
+    if (!pin) return fail(T("Place the pin on the map so your provider can find you."));
     const btn = e.submitter; busy = true; btn.disabled = true;
     const body = { category_id: Number(v("cat")), address: v("addr"), city: v("city"), phone: v("phone"), whatsapp_phone: v("wphone"), whatsapp_opt_in: $("#waok").checked, slot_id: slot.id, scheduled_at: slot.start_at, latitude: pin.lat, longitude: pin.lng };
     if (v("notes")) body.notes = v("notes"); if (provNow) body.provider_id = Number(provNow); else if (slot.provider_id != null) body.provider_id = Number(slot.provider_id);
@@ -500,11 +506,11 @@ async function book() {
 function bkMeta(b, admin) {
   return `<div class="meta"><span><i data-lucide="calendar"></i> ${esc(fmt(b.scheduled_at))}</span><span><i data-lucide="map-pin"></i> ${esc(b.address)}, ${esc(b.city)}</span>${admin ? `<span><i data-lucide="user"></i> ${esc(b.customer_name)}</span><span><i data-lucide="phone"></i> <a href="tel:${esc(b.phone)}">${esc(b.phone)}</a></span>` : ""}</div>${b.notes ? `<div class="muted">Notes: ${esc(b.notes)}</div>` : ""}`;
 }
-const bkHead = (b) => `<div class="bk-top"><div><span class="ref">${esc(b.reference)}</span> &middot; <strong>${esc(b.category_name)}</strong></div><span class="badge s-${esc(b.status)}">${esc(b.status)}</span></div><p class="price" style="margin:4px 0">${b.price != null ? inr(b.price) : ""}${b.payment_status === "Paid" ? ` <span class="badge s-Completed">Paid &middot; ${esc(b.payment_method)}</span>` : ""}</p>`;
+const bkHead = (b) => `<div class="bk-top"><div><span class="ref">${esc(b.reference)}</span> &middot; <strong>${esc(b.category_name)}</strong></div><span class="badge s-${esc(b.status)}">${esc(T(b.status))}</span></div><p class="price" style="margin:4px 0">${b.price != null ? inr(b.price) : ""}${b.payment_status === "Paid" ? ` <span class="badge s-Completed">Paid &middot; ${esc(b.payment_method)}</span>` : ""}</p>`;
 const shrinkImg = (file, max) => new Promise((resolve, reject) => {
   const url = URL.createObjectURL(file), img = new Image();
-  img.onload = () => { const s = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s)); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); c.toBlob((b) => b ? resolve(b) : reject(new Error("Could not process this image.")), "image/webp", 0.82); };
-  img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Choose a valid PNG, JPEG or WebP image.")); };
+  img.onload = () => { const s = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas"); c.width = Math.max(1, Math.round(img.width * s)); c.height = Math.max(1, Math.round(img.height * s)); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); c.toBlob((b) => b ? resolve(b) : reject(new Error(T("Could not process this image."))), "image/webp", 0.82); };
+  img.onerror = () => { URL.revokeObjectURL(url); reject(new Error(T("Choose a valid PNG, JPEG or WebP image."))); };
   img.src = url;
 });
 async function putPhoto(kind, file) {
@@ -513,25 +519,25 @@ async function putPhoto(kind, file) {
 }
 const photoUrl = (id) => API + "/photos/" + id;
 const stars = (n) => "★".repeat(n) + "☆".repeat(5 - n);
-const reviewView = (b) => b.rating ? `<div class="muted">Feedback: <strong aria-label="${b.rating} out of 5">${stars(b.rating)}</strong>${b.feedback ? " &ldquo;" + esc(b.feedback) + "&rdquo;" : ""}</div>` : "";
+const reviewView = (b) => b.rating ? `<div class="muted">${T("Feedback:")} <strong aria-label="${b.rating} out of 5">${stars(b.rating)}</strong>${b.feedback ? " &ldquo;" + orig(esc(b.feedback), { noTag: true }) + "&rdquo;" : ""}</div>` : "";
 function poll(fn) { refresher = fn; }
 setInterval(() => refresher && !document.hidden && refresher(), 3e4);
 setInterval(() => refreshSession(), 5 * 60 * 1000);
 window.addEventListener("focus", () => { refreshSession().finally(() => refresher && refresher()); });
 
 const custExtra = (b) => R.breakdown(b, true) + (() => {
-  const cancelBtn = ["Pending", "Approved", "Accepted"].includes(b.status) ? `<div class="actions" style="margin-top:10px"><button class="btn danger sm" data-cancel="${b.id}">Cancel booking</button></div>` : "";
+  const cancelBtn = ["Pending", "Approved", "Accepted"].includes(b.status) ? `<div class="actions" style="margin-top:10px"><button class="btn danger sm" data-cancel="${b.id}">${T("Cancel booking")}</button></div>` : "";
   const canPay = b.payment_status !== "Paid" && b.price_set && ["Approved", "Accepted", "Completed"].includes(b.status);
   const payment = canPay
     ? Number(b.price) >= 1
       ? `<div class="actions" style="margin-top:10px"><button class="btn gold sm" data-pay-booking="${b.id}" data-ref="${esc(b.reference)}"><i data-lucide="wallet"></i> Review and pay ${inr(b.price)}</button></div><p class="muted" style="margin:6px 0 0"><small>Refund terms are not published. Ask Sajilo on WhatsApp with reference ${esc(b.reference)} before paying.</small></p>`
-      : `<p class="muted" role="status">No online payment is due for this ₹0 booking. Contact Sajilo if the amount is incorrect.</p>`
+      : `<p class="muted" role="status">${T("No online payment is due for this ₹0 booking. Contact Sajilo if the amount is incorrect.")}</p>`
     : "";
-  if (b.completion_code && ["Approved", "Accepted"].includes(b.status)) return payment + `<div class="note" style="margin-top:10px">Completion code: <strong style="font-size:1.4rem;letter-spacing:.2em">${esc(b.completion_code)}</strong><br><small>Give this code to your provider only after the work is finished. The job is marked complete when they enter it.</small></div>` + cancelBtn;
+  if (b.completion_code && ["Approved", "Accepted"].includes(b.status)) return payment + `<div class="note" style="margin-top:10px">${T("Completion code:")} <strong style="font-size:1.4rem;letter-spacing:.2em">${esc(b.completion_code)}</strong><br><small>${T("Give this code to your provider only after the work is finished. The job is marked complete when they enter it.")}</small></div>` + cancelBtn;
   if (cancelBtn) return payment + cancelBtn;
   if (b.status !== "Completed") return payment;
   if (b.rating) return payment + reviewView(b);
-  return payment + `<form class="fb-form" data-fb="${b.id}" style="margin-top:10px"><div class="field"><label for="r${b.id}">How was the work?</label><select id="r${b.id}" name="rating" required><option value="">Choose a rating</option>${[5, 4, 3, 2, 1].map((n) => `<option value="${n}">${stars(n)} (${n})</option>`).join("")}</select></div><div class="field"><label for="f${b.id}">Comments (optional)</label><textarea id="f${b.id}" name="feedback" rows="2" maxlength="1000"></textarea></div><button class="btn sm">Send feedback</button></form>`;
+  return payment + `<form class="fb-form" data-fb="${b.id}" style="margin-top:10px"><div class="field"><label for="r${b.id}">${T("How was the work?")}</label><select id="r${b.id}" name="rating" required><option value="">${T("Choose a rating")}</option>${[5, 4, 3, 2, 1].map((n) => `<option value="${n}">${stars(n)} (${n})</option>`).join("")}</select></div><div class="field"><label for="f${b.id}">${T("Comments (optional)")}</label><textarea id="f${b.id}" name="feedback" rows="2" maxlength="1000"></textarea></div><button class="btn sm">${T("Send feedback")}</button></form>`;
 })();
 async function dashboard() {
   if (!S.user || S.user.role !== "customer") return go("/login");
@@ -543,19 +549,19 @@ async function dashboard() {
     const s = JSON.stringify(list); if (s === sig) return; if (!first && document.querySelector(".fb-form:focus-within")) return;
     if (!first && sig) { const tok = C.token(); try { await C.loadFav(true); } catch { /* keep last saved list; bookings still refresh */ } if (!C.alive(tok)) return; }
     sig = s;
-    show(`<div class="wrap page-head"><div class="bk-top"><div><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Hello, ${esc(S.user.name.split(" ")[0])}</h1><p class="muted">Find help nearby, then track your bookings below.</p></div><a class="btn" href="/book" data-link><i data-lucide="plus"></i> New booking</a></div>
-    <section class="dash-find card" aria-labelledby="find-h"><h2 id="find-h">What do you need done?</h2>${searchForm("ds")}<div class="chips" aria-label="Book by service">${S.categories.map((c) => `<a class="chip" href="/book?category_id=${c.id}" data-link><span class="chip-ico">${catIco(c)}</span>${esc(c.name)}<small>${priceLabel(c)}</small></a>`).join("")}</div><p class="muted" style="margin:10px 0 0"><a href="/home" data-link>Browse the full home page</a> &middot; <a href="/services" data-link>All providers</a> &middot; <a href="/cancellation-refunds" data-link>Cancellation &amp; refunds</a></p></section>
+    show(`<div class="wrap page-head"><div class="bk-top"><div><h1 style="font-size:clamp(2rem,5vw,3.2rem)">${T("Hello, {name}", { name: esc(S.user.name.split(" ")[0]) })}</h1><p class="muted">${T("Find help nearby, then track your bookings below.")}</p></div><a class="btn" href="/book" data-link><i data-lucide="plus"></i> ${T("New booking")}</a></div>
+    <section class="dash-find card" aria-labelledby="find-h"><h2 id="find-h">${T("What do you need done?")}</h2>${searchForm("ds")}<div class="chips" aria-label="Book by service">${S.categories.map((c) => `<a class="chip" href="/book?category_id=${c.id}" data-link><span class="chip-ico">${catIco(c)}</span>${esc(c.name)}<small>${priceLabel(c)}</small></a>`).join("")}</div><p class="muted" style="margin:10px 0 0"><a href="/home" data-link>Browse the full home page</a> &middot; <a href="/services" data-link>All providers</a> &middot; <a href="/cancellation-refunds" data-link>${T("Cancellation &amp; refunds")}</a></p></section>
     ${C.frequentStrip()}
-    <h2 style="margin-top:28px">My bookings</h2>${trustRow()}
+    <h2 style="margin-top:28px">${T("My bookings")}</h2>${trustRow()}
     ${list.length ? C.histFilters(list) : ""}
-    <div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk" data-hist="${esc(b.status)}" data-when="${esc(b.scheduled_at)}" data-text="${esc((b.reference + " " + b.category_name + " " + (b.provider_name || "") + " " + b.address).toLowerCase())}">${bkHead(b)}${bkMeta(b)}<div class="muted">${b.provider_name ? "Provider: <strong>" + esc(b.provider_name) + "</strong>" : "Awaiting provider match"}</div>${custExtra(b)}${C.histActions(b)}</article>`).join("") + `<div class="empty" id="histNone" hidden><div class="ico"><i data-lucide="filter-x"></i></div><h3>No bookings match these filters</h3><p>Try another status or show all bookings.</p><button class="btn alt sm" type="button" id="histReset">Show all bookings</button></div>` : `<div class="empty"><div class="ico"><i data-lucide="calendar-plus"></i></div><h2>No bookings yet</h2><p>Book your first job and track it here from request to completion.</p><a class="btn" href="/book" data-link>Book a job</a></div>`}</div></div>`);
+    <div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk" data-hist="${esc(b.status)}" data-when="${esc(b.scheduled_at)}" data-text="${esc((b.reference + " " + b.category_name + " " + (b.provider_name || "") + " " + b.address).toLowerCase())}">${bkHead(b)}${bkMeta(b)}<div class="muted">${b.provider_name ? "Provider: <strong>" + esc(b.provider_name) + "</strong>" : T("Awaiting provider match")}</div>${custExtra(b)}${C.histActions(b)}</article>`).join("") + `<div class="empty" id="histNone" hidden><div class="ico"><i data-lucide="filter-x"></i></div><h3>${T("No bookings match these filters")}</h3><p>${T("Try another status or show all bookings.")}</p><button class="btn alt sm" type="button" id="histReset">${T("Show all bookings")}</button></div>` : `<div class="empty"><div class="ico"><i data-lucide="calendar-plus"></i></div><h2>${T("No bookings yet")}</h2><p>${T("Book your first job and track it here from request to completion.")}</p><a class="btn" href="/book" data-link>${T("Book a job")}</a></div>`}</div></div>`);
     bindSearch("ds");
     C.bindHist();
     app.querySelectorAll("[data-pay-booking]").forEach((button) => button.onclick = () => {
       R.openPay(button.dataset.payBooking, button.dataset.ref || "", async () => { sig = ""; await draw(false); });
     });
-    app.querySelectorAll("[data-cancel]").forEach((bt) => bt.onclick = async () => { if (busy || !confirm("Cancel this booking? Cancelling does not automatically issue a refund. If you have paid, contact Sajilo on WhatsApp with your booking reference and payment ID.")) return; busy = true; try { await api("/bookings/" + bt.dataset.cancel + "/cancel", { method: "POST" }); toast("Booking cancelled."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
-    app.querySelectorAll("[data-fb]").forEach((f) => f.onsubmit = async (e) => { e.preventDefault(); if (busy) return; const d = Object.fromEntries(new FormData(f)); busy = true; try { await api("/bookings/" + f.dataset.fb + "/feedback", { method: "POST", body: { rating: Number(d.rating), feedback: d.feedback.trim() } }); toast("Thank you for your feedback."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
+    app.querySelectorAll("[data-cancel]").forEach((bt) => bt.onclick = async () => { if (busy || !confirm(T("Cancel this booking? Cancelling does not automatically issue a refund. If you have paid, contact Sajilo on WhatsApp with your booking reference and payment ID."))) return; busy = true; try { await api("/bookings/" + bt.dataset.cancel + "/cancel", { method: "POST" }); toast(T("Booking cancelled.")); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
+    app.querySelectorAll("[data-fb]").forEach((f) => f.onsubmit = async (e) => { e.preventDefault(); if (busy) return; const d = Object.fromEntries(new FormData(f)); busy = true; try { await api("/bookings/" + f.dataset.fb + "/feedback", { method: "POST", body: { rating: Number(d.rating), feedback: d.feedback.trim() } }); toast(T("Thank you for your feedback.")); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
   };
   await draw(true); poll(() => draw(false));
   const openId = new URLSearchParams(location.search).get("booking_id");
@@ -568,35 +574,35 @@ async function providerDash() {
   const draw = async (first, force) => {
     let list, me, fees; try { [list, me, fees] = await Promise.all([api("/bookings"), api("/provider/me"), api("/provider/membership")]); } catch (e) { if (first) throw e; return; }
     const s = JSON.stringify([list, me, fees]); if (s === sig) return; if (!first && !force && document.querySelector(".code-in:focus,.bc-form:focus-within,.trk details[open],.trk:focus-within")) return; sig = s;
-    show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Provider desk</h1><p class="muted">Jobs approved by Sajilo and assigned to you, ${esc(S.user.name)}.</p>
-    ${(() => { const done = list.filter((b) => b.status === "Completed" && b.price != null), gross = done.reduce((t, b) => t + Number(b.price), 0), fee = done.reduce((t, b) => t + Number(b.price) * Number(b.commission_percent || 0) / 100, 0); return `<section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">Earnings</h2><p style="margin:0">Completed work ${inr(gross)} &minus; Sajilo commission ${inr(fee)} = <strong>${inr(gross - fee)}</strong></p><p class="muted" style="margin:6px 0 0">Your commission rate on new jobs: ${Number(me.commission_percent)}%.</p></section>`; })()}
-    <section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">Membership</h2>
-    <p style="margin:0 0 8px">${me.membership_active ? `<span class="badge s-Completed">Active</span> ${esc(me.membership_plan)} plan, valid till <strong>${esc(me.membership_expires)}</strong>.` : me.membership_expires ? `<span class="badge s-Cancelled">Expired</span> Your membership ended on <strong>${esc(me.membership_expires)}</strong>.` : "You are not a member yet."}</p>
+    show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">${T("Provider desk")}</h1><p class="muted">Jobs approved by Sajilo and assigned to you, ${esc(S.user.name)}.</p>
+    ${(() => { const done = list.filter((b) => b.status === "Completed" && b.price != null), gross = done.reduce((t, b) => t + Number(b.price), 0), fee = done.reduce((t, b) => t + Number(b.price) * Number(b.commission_percent || 0) / 100, 0); return `<section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">${T("Earnings")}</h2><p style="margin:0">Completed work ${inr(gross)} &minus; Sajilo commission ${inr(fee)} = <strong>${inr(gross - fee)}</strong></p><p class="muted" style="margin:6px 0 0">Your commission rate on new jobs: ${Number(me.commission_percent)}%.</p></section>`; })()}
+    <section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">${T("Membership")}</h2>
+    <p style="margin:0 0 8px">${me.membership_active ? `<span class="badge s-Completed">${T("Active")}</span> ${esc(me.membership_plan)} plan, valid till <strong>${esc(me.membership_expires)}</strong>.` : me.membership_expires ? `<span class="badge s-Cancelled">${T("Expired")}</span> Your membership ended on <strong>${esc(me.membership_expires)}</strong>.` : T("You are not a member yet.")}</p>
     ${fees.monthly || fees.annual ? `<p class="muted" style="margin:0 0 10px">Plans: ${[fees.monthly ? `Monthly ${inr(fees.monthly)}` : "", fees.annual ? `Annual ${inr(fees.annual)}` : ""].filter(Boolean).join(" &middot; ")}. Pay securely online or contact Sajilo for cash/UPI.</p>
-    <div class="actions">${fees.monthly ? `<button class="btn alt sm" data-pay-membership="monthly">Pay monthly online</button>` : ""}${fees.annual ? `<button class="btn alt sm" data-pay-membership="annual">Pay annual online</button>` : ""}</div>
-    <a class="btn alt sm" target="_blank" rel="noopener noreferrer" href="${WA}?text=${encodeURIComponent("Hello Sajilo, I want to take the provider membership. Name: " + S.user.name)}"><i data-lucide="message-circle"></i> Ask on WhatsApp</a>` : `<p class="muted" style="margin:0">Membership plans will be announced soon.</p>`}</section>
+    <div class="actions">${fees.monthly ? `<button class="btn alt sm" data-pay-membership="monthly">${T("Pay monthly online")}</button>` : ""}${fees.annual ? `<button class="btn alt sm" data-pay-membership="annual">${T("Pay annual online")}</button>` : ""}</div>
+    <a class="btn alt sm" target="_blank" rel="noopener noreferrer" href="${WA}?text=${encodeURIComponent("Hello Sajilo, I want to take the provider membership. Name: " + S.user.name)}"><i data-lucide="message-circle"></i> ${T("Ask on WhatsApp")}</a>` : `<p class="muted" style="margin:0">${T("Membership plans will be announced soon.")}</p>`}</section>
     ${C.businessContactForm(me)}
-    <section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">My photos</h2><p class="muted" style="margin:0 0 12px">Customers see your profile photo and up to 6 photos of your work on the Services page.</p>
+    <section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">${T("My photos")}</h2><p class="muted" style="margin:0 0 12px">${T("Customers see your profile photo and up to 6 photos of your work on the Services page.")}</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">${me.profile_photo ? `<img src="${photoUrl(me.profile_photo)}" alt="Your profile photo" width="72" height="72" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : ""}<label class="btn alt sm" style="cursor:pointer"><i data-lucide="user-round"></i> ${me.profile_photo ? "Change" : "Add"} profile photo<input type="file" accept="image/png,image/jpeg,image/webp" data-ph="profile" hidden></label>
-    <label class="btn alt sm" style="cursor:pointer"><i data-lucide="image-plus"></i> Add work photo<input type="file" accept="image/png,image/jpeg,image/webp" data-ph="work" hidden></label></div>
-    ${me.work_photos.length ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">${me.work_photos.map((id) => `<div><img src="${photoUrl(id)}" alt="Your work photo" width="88" height="88" style="width:88px;height:88px;border-radius:8px;object-fit:cover;display:block"><button class="btn danger sm" style="margin-top:4px;width:100%" data-phdel="${id}">Remove</button></div>`).join("")}</div>` : ""}</section>${(() => { const done = list.filter((b) => b.status === "Completed"); const sum = done.reduce((t, b) => t + Number(b.price || 0), 0); return `<div class="stats"><div class="stat"><b>${done.length}</b>Jobs completed</div><div class="stat"><b>${inr(sum)}</b>Total value</div><div class="stat"><b>${list.filter((b) => ["Approved", "Accepted"].includes(b.status)).length}</b>Active jobs</div></div>`; })()}<div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b, true)}<div id="m${b.id}" class="map sm" aria-label="Customer location for ${esc(b.reference)}"></div>
-  <div class="actions"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${b.latitude},${b.longitude}&travelmode=driving"><i data-lucide="navigation"></i> Get directions</a><a class="btn alt sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}"><i data-lucide="map"></i> Full map</a>
-  ${b.status === "Approved" ? `<button class="btn gold sm" data-st="Accepted" data-id="${b.id}">Accept job</button>` : ""}${["Approved", "Accepted"].includes(b.status) ? `<button class="btn danger sm" data-st="Cancelled" data-id="${b.id}">Cancel job</button>` : ""}${b.status === "Accepted" ? (b.code_issued ? `<label class="sr" for="c${b.id}" style="position:absolute;left:-999px">Customer completion code</label><input class="code-in" id="c${b.id}" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="Customer code" autocomplete="off" style="width:140px"><button class="btn gold sm" data-st="Completed" data-id="${b.id}">Mark completed</button>` : `<small class="muted">Completion code not issued yet. Ask Sajilo admin.</small>`) : ""}</div>${SJ.providerPanel(b)}${reviewView(b)}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="briefcase"></i></div><h2>No assigned jobs</h2><p>Jobs assigned by the Sajilo admin appear here. Accept or cancel a booking, then mark accepted jobs complete.</p></div>`}</div></div>`);
+    <label class="btn alt sm" style="cursor:pointer"><i data-lucide="image-plus"></i> ${T("Add work photo")}<input type="file" accept="image/png,image/jpeg,image/webp" data-ph="work" hidden></label></div>
+    ${me.work_photos.length ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">${me.work_photos.map((id) => `<div><img src="${photoUrl(id)}" alt="Your work photo" width="88" height="88" style="width:88px;height:88px;border-radius:8px;object-fit:cover;display:block"><button class="btn danger sm" style="margin-top:4px;width:100%" data-phdel="${id}">${T("Remove")}</button></div>`).join("")}</div>` : ""}</section>${(() => { const done = list.filter((b) => b.status === "Completed"); const sum = done.reduce((t, b) => t + Number(b.price || 0), 0); return `<div class="stats"><div class="stat"><b>${done.length}</b>Jobs completed</div><div class="stat"><b>${inr(sum)}</b>Total value</div><div class="stat"><b>${list.filter((b) => ["Approved", "Accepted"].includes(b.status)).length}</b>Active jobs</div></div>`; })()}<div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b, true)}<div id="m${b.id}" class="map sm" aria-label="Customer location for ${esc(b.reference)}"></div>
+  <div class="actions"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${b.latitude},${b.longitude}&travelmode=driving"><i data-lucide="navigation"></i> ${T("Get directions")}</a><a class="btn alt sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}"><i data-lucide="map"></i> ${T("Full map")}</a>
+  ${b.status === "Approved" ? `<button class="btn gold sm" data-st="Accepted" data-id="${b.id}">${T("Accept job")}</button>` : ""}${["Approved", "Accepted"].includes(b.status) ? `<button class="btn danger sm" data-st="Cancelled" data-id="${b.id}">${T("Cancel job")}</button>` : ""}${b.status === "Accepted" ? (b.code_issued ? `<label class="sr" for="c${b.id}" style="position:absolute;left:-999px">${T("Customer completion code")}</label><input class="code-in" id="c${b.id}" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="Customer code" autocomplete="off" style="width:140px"><button class="btn gold sm" data-st="Completed" data-id="${b.id}">${T("Mark completed")}</button>` : `<small class="muted">${T("Completion code not issued yet. Ask Sajilo admin.")}</small>`) : ""}</div>${SJ.providerPanel(b)}${reviewView(b)}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="briefcase"></i></div><h2>${T("No assigned jobs")}</h2><p>${T("Jobs assigned by the Sajilo admin appear here. Accept or cancel a booking, then mark accepted jobs complete.")}</p></div>`}</div></div>`);
     list.forEach((b) => { const el = $("#m" + b.id); if (!el) return; const m = L.map(el, { scrollWheelZoom: false }).setView([b.latitude, b.longitude], 15); L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(m); L.marker([b.latitude, b.longitude]).addTo(m); maps.push(m); });
     SJ.providerSync(list);
     C.bindBusinessContact(() => { sig = ""; return draw(false, true); });
     app.querySelectorAll("[data-pay-membership]").forEach((button) => button.onclick = () => {
       startRazorpayPayment("/payments/membership/order", { plan: button.dataset.payMembership }, async () => { sig = ""; await draw(false); });
     });
-    app.querySelectorAll("[data-ph]").forEach((inp) => inp.onchange = async () => { const f = inp.files[0]; if (!f || busy) return; busy = true; try { await putPhoto(inp.dataset.ph, f); toast("Photo saved."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
-    app.querySelectorAll("[data-phdel]").forEach((bt) => bt.onclick = async () => { if (busy || !confirm("Remove this photo?")) return; busy = true; try { await api("/provider/photos/" + bt.dataset.phdel, { method: "DELETE" }); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
+    app.querySelectorAll("[data-ph]").forEach((inp) => inp.onchange = async () => { const f = inp.files[0]; if (!f || busy) return; busy = true; try { await putPhoto(inp.dataset.ph, f); toast(T("Photo saved.")); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
+    app.querySelectorAll("[data-phdel]").forEach((bt) => bt.onclick = async () => { if (busy || !confirm(T("Remove this photo?"))) return; busy = true; try { await api("/provider/photos/" + bt.dataset.phdel, { method: "DELETE" }); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
     app.querySelectorAll("[data-st]").forEach((bt) => bt.onclick = async () => {
       if (busy) return;
-      if (bt.dataset.st === "Cancelled" && !confirm("Cancel this booking? The customer and Sajilo admin will see it as cancelled.")) return;
+      if (bt.dataset.st === "Cancelled" && !confirm(T("Cancel this booking? The customer and Sajilo admin will see it as cancelled."))) return;
       const body = { status: bt.dataset.st };
-      if (body.status === "Completed") { body.code = ($("#c" + bt.dataset.id).value || "").trim(); if (!/^\d{6}$/.test(body.code)) return toast("Enter the 6-digit code from the customer."); }
+      if (body.status === "Completed") { body.code = ($("#c" + bt.dataset.id).value || "").trim(); if (!/^\d{6}$/.test(body.code)) return toast(T("Enter the 6-digit code from the customer.")); }
       busy = true; bt.disabled = true;
-      try { await api("/bookings/" + bt.dataset.id, { method: "PATCH", body }); toast(bt.dataset.st === "Cancelled" ? "Booking cancelled." : "Job " + bt.dataset.st.toLowerCase() + "."); sig = ""; }
+      try { await api("/bookings/" + bt.dataset.id, { method: "PATCH", body }); toast(bt.dataset.st === "Cancelled" ? T("Booking cancelled.") : "Job " + bt.dataset.st.toLowerCase() + "."); sig = ""; }
       catch (e) { toast(e.message); }
       finally { busy = false; draw(false); }
     });
@@ -608,7 +614,7 @@ async function providerDash() {
 async function owner() {
   const u = S.user;
   if (!u || u.role !== "admin") {
-    return show(`<div class="auth card" style="padding:28px"><p class="eyebrow" style="color:var(--red)">Restricted</p><h1 style="font-size:2rem">Owner sign in</h1><div id="msg"></div><form id="of"><div class="field"><label for="un">Username</label><input id="un" autocomplete="username" required></div><div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="current-password" required></div><button class="btn" style="width:100%">Sign in</button></form><p style="margin:12px 0 0"><a href="/owner-admin/recover" data-link>Forgot password?</a></p></div>`), ($("#of").onsubmit = async (e) => {
+    return show(`<div class="auth card" style="padding:28px"><p class="eyebrow" style="color:var(--red)">Restricted</p><h1 style="font-size:2rem">Owner sign in</h1><div id="msg"></div><form id="of"><div class="field"><label for="un">Username</label><input id="un" autocomplete="username" required></div><div class="field"><label for="pw">${T("Password")}</label><input id="pw" type="password" autocomplete="current-password" required></div><button class="btn" style="width:100%">${T("Sign in")}</button></form><p style="margin:12px 0 0"><a href="/owner-admin/recover" data-link>${T("Forgot password?")}</a></p></div>`), ($("#of").onsubmit = async (e) => {
       e.preventDefault(); if (busy) return; busy = true; const b = e.submitter; b.disabled = true;
       try { await api("/owner/login", { method: "POST", body: { username: $("#un").value.trim(), password: $("#pw").value } }); await loadSession(); owner(); } catch (er) { $("#msg").innerHTML = errBox(er.message); icons_(); } finally { busy = false; b.disabled = false; }
     });
@@ -630,32 +636,32 @@ async function owner() {
   const bkRow = (b) => {
     const elig = pvs.filter((p) => p.status === "approved" && p.category_id === b.category_id), locked = b.status === "Completed", creditHeld = Number(b.credit_reserved_paise || 0) > 0, creditSettled = Number(b.credit_paid_paise || 0) > 0, priceLock = locked || b.payment_status === "Paid" || creditHeld, gatewayPaid = b.payment_status === "Paid" && ["Credits", "Razorpay"].includes(b.payment_method), noReopen = b.status === "Cancelled" && (creditSettled || Number(b.credit_restored_paise || 0) > 0);
     return `<tr><td><span class="ref">${esc(b.reference)}</span></td><td><strong>${esc(b.customer_name)}</strong><br><a href="tel:${esc(b.phone)}">${esc(b.phone)}</a></td><td>${esc(b.category_name)}</td><td><label class="sr" for="bpr${b.id}" style="position:absolute;left:-999px">Price for ${esc(b.reference)}</label><input id="bpr${b.id}" type="number" min="0" max="1000000" step="1" style="width:90px" value="${b.price != null ? Number(b.price) : ""}" ${priceLock ? `disabled title="${b.payment_status === "Paid" ? "Paid prices cannot be edited" : creditHeld ? "Credits are on hold for an open checkout" : "Completed"}"` : ""}>${R.breakdown(b, true)}</td><td>${esc(b.address)}<br>${esc(b.city)}</td><td>${esc(fmt(b.scheduled_at))}</td><td>${esc(b.notes || "-")}</td><td><a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}">${Number(b.latitude).toFixed(4)}, ${Number(b.longitude).toFixed(4)}</a></td>
-    <td><span class="badge s-${esc(b.status)}">${esc(b.status)}</span>${noReopen ? `<br><small class="muted">Credit-settled; create a new request instead of reopening.</small>` : ""}<br><label class="sr" for="bs${b.id}" style="position:absolute;left:-999px">Status for ${esc(b.reference)}</label><select id="bs${b.id}" ${locked || noReopen ? "disabled" : ""}>${ST.map((s) => `<option ${s === b.status ? "selected" : ""}>${s}</option>`).join("")}${b.status === "Accepted" ? `<option selected>Accepted</option>` : ""}</select></td>
+    <td><span class="badge s-${esc(b.status)}">${esc(T(b.status))}</span>${noReopen ? `<br><small class="muted">Credit-settled; create a new request instead of reopening.</small>` : ""}<br><label class="sr" for="bs${b.id}" style="position:absolute;left:-999px">Status for ${esc(b.reference)}</label><select id="bs${b.id}" ${locked || noReopen ? "disabled" : ""}>${ST.map((s) => `<option ${s === b.status ? "selected" : ""}>${s}</option>`).join("")}${b.status === "Accepted" ? `<option selected>${T("Accepted")}</option>` : ""}</select></td>
     <td><label class="sr" for="bp${b.id}" style="position:absolute;left:-999px">Provider for ${esc(b.reference)}</label><select id="bp${b.id}" ${locked ? "disabled" : ""}><option value="">Unassigned</option>${elig.map((p) => `<option value="${p.id}" ${p.id === b.provider_id ? "selected" : ""}>${esc(p.name)} (${esc(p.city)})</option>`).join("")}</select>${!elig.length && !locked ? `<br><small class="muted">No approved provider in this category</small>` : ""}</td>
-    <td>${locked ? `<span class="muted">Locked</span>` : `<button class="btn sm" data-save="${b.id}">Save</button>`}${["Approved", "Accepted"].includes(b.status) ? `<br><button class="btn alt sm" style="margin-top:6px" data-code="${b.id}">${b.completion_code ? "New code" : "Issue code"}</button>` : ""}${gatewayPaid ? `<br><span class="badge s-Completed" style="margin-top:6px">Paid &middot; ${esc(b.payment_method)}</span>` : b.status !== "Cancelled" ? `<br><label class="sr" for="pm${b.id}" style="position:absolute;left:-999px">Payment method</label><select id="pm${b.id}" style="margin-top:6px;width:90px">${["Cash", "UPI", "Other"].map((m) => `<option ${b.payment_method === m ? "selected" : ""}>${m}</option>`).join("")}</select><br><button class="btn ${b.payment_status === "Paid" ? "alt" : "gold"} sm" style="margin-top:4px" data-pay="${b.id}" data-to="${b.payment_status === "Paid" ? "Unpaid" : "Paid"}">${b.payment_status === "Paid" ? "Mark unpaid" : "Mark paid"}</button>` : ""}${b.completion_code ? `<br><small>Code: <strong>${esc(b.completion_code)}</strong></small>` : ""}${b.rating ? `<br><small title="${esc(b.feedback || "")}">${stars(b.rating)}${b.feedback ? " " + esc(b.feedback) : ""}</small>` : ""}</td></tr>`;
+    <td>${locked ? `<span class="muted">Locked</span>` : `<button class="btn sm" data-save="${b.id}">${T("Save")}</button>`}${["Approved", "Accepted"].includes(b.status) ? `<br><button class="btn alt sm" style="margin-top:6px" data-code="${b.id}">${b.completion_code ? "New code" : "Issue code"}</button>` : ""}${gatewayPaid ? `<br><span class="badge s-Completed" style="margin-top:6px">Paid &middot; ${esc(b.payment_method)}</span>` : b.status !== "Cancelled" ? `<br><label class="sr" for="pm${b.id}" style="position:absolute;left:-999px">Payment method</label><select id="pm${b.id}" style="margin-top:6px;width:90px">${["Cash", "UPI", "Other"].map((m) => `<option ${b.payment_method === m ? "selected" : ""}>${m}</option>`).join("")}</select><br><button class="btn ${b.payment_status === "Paid" ? "alt" : "gold"} sm" style="margin-top:4px" data-pay="${b.id}" data-to="${b.payment_status === "Paid" ? "Unpaid" : "Paid"}">${b.payment_status === "Paid" ? "Mark unpaid" : "Mark paid"}</button>` : ""}${b.completion_code ? `<br><small>Code: <strong>${esc(b.completion_code)}</strong></small>` : ""}${b.rating ? `<br><small title="${esc(b.feedback || "")}">${stars(b.rating)}${b.feedback ? " " + esc(b.feedback) : ""}</small>` : ""}</td></tr>`;
   };
   const bookingsView = () => {
-    if (!bks.length) return `<div class="empty"><div class="ico"><i data-lucide="inbox"></i></div><h3>No bookings yet</h3><p>Customer requests will appear here.</p></div>`;
-    return `<div class="ofilter"><div><label for="oq">Search bookings</label><input id="oq" type="search" value="${esc(owner.q || "")}" placeholder="Reference, customer, phone, city"></div><div><label for="os">Status</label><select id="os"><option value="">All statuses</option>${["Pending", "Approved", "Accepted", "Completed", "Cancelled"].map((s) => `<option ${owner.s === s ? "selected" : ""}>${s}</option>`).join("")}</select></div><div><label for="od1">Scheduled from</label><input id="od1" type="date" value="${esc(owner.d1 || "")}"></div><div><label for="od2">to</label><input id="od2" type="date" value="${esc(owner.d2 || "")}"></div></div>
+    if (!bks.length) return `<div class="empty"><div class="ico"><i data-lucide="inbox"></i></div><h3>${T("No bookings yet")}</h3><p>Customer requests will appear here.</p></div>`;
+    return `<div class="ofilter"><div><label for="oq">${T("Search bookings")}</label><input id="oq" type="search" value="${esc(owner.q || "")}" placeholder="Reference, customer, phone, city"></div><div><label for="os">${T("Status")}</label><select id="os"><option value="">All statuses</option>${["Pending", "Approved", "Accepted", "Completed", "Cancelled"].map((s) => `<option ${owner.s === s ? "selected" : ""}>${s}</option>`).join("")}</select></div><div><label for="od1">Scheduled from</label><input id="od1" type="date" value="${esc(owner.d1 || "")}"></div><div><label for="od2">to</label><input id="od2" type="date" value="${esc(owner.d2 || "")}"></div></div>
     <section class="card trk-owner" id="ownTrack" hidden></section><div class="tbl-wrap" tabindex="0" role="region" aria-label="Bookings table, scroll horizontally"><table class="bt"><caption>${bks.length} booking(s)</caption><thead><tr>${["Reference", "Customer", "Service", "Price (₹)", "Address", "Scheduled", "Notes", "Location", "Status", "Provider", "Action"].map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody id="tb"></tbody></table></div><div id="tbe"></div>`;
   };
   const fillRows = () => {
     const q = (owner.q || "").toLowerCase(), s = owner.s || "";
     const d1 = owner.d1 || "", d2 = owner.d2 || "", day = (b) => new Date(b.scheduled_at).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
     const rows = bks.filter((b) => (!s || b.status === s) && (!d1 || day(b) >= d1) && (!d2 || day(b) <= d2) && (!q || [b.reference, b.customer_name, b.phone, b.city, b.address, b.category_name].join(" ").toLowerCase().includes(q)));
-    $("#tb").innerHTML = rows.map(bkRow).join(""); $("#tbe").innerHTML = rows.length ? "" : `<p class="muted" style="padding:12px">No bookings match these filters.</p>`;
+    $("#tb").innerHTML = rows.map(bkRow).join(""); $("#tbe").innerHTML = rows.length ? "" : `<p class="muted" style="padding:12px">${T("No bookings match these filters.")}</p>`;
     bindRows(); bindCodes(); bindPay();
   };
   const feeForm = () => `<form class="card" id="feeForm"><h3>Membership fees (&#8377;)</h3><div class="field"><label>Monthly fee<input name="monthly" type="number" min="1" step="1" value="${fees.monthly ?? ""}"></label></div><div class="field"><label>Annual fee<input name="annual" type="number" min="1" step="1" value="${fees.annual ?? ""}"></label></div><p class="muted">Leave blank to hide a plan. Providers can pay online or by cash/UPI; record offline payments using the controls below.</p><button class="btn sm" type="submit">Save fees</button></form><form class="card" id="commForm"><h3>Sajilo commission (%)</h3><div class="field"><label>Default commission on completed jobs<input name="percent" type="number" min="0" max="100" step="0.1" value="${comm.percent}" required></label></div><p class="muted">Applies to jobs completed from now on. Jobs already completed keep their old rate. You can set a different rate for a single provider below.</p><button class="btn sm" type="submit">Save commission</button></form>`;
   const settingsView = () => `<form class="card" id="whatsappTemplateForm"><h2 style="font-size:1.5rem">WhatsApp booking template</h2><p class="muted">Enter the exact approved template name from Meta. The template must already exist in the WhatsApp Business Account connected to Sajilo.</p><div class="field"><label for="whatsapp-template-name">Template name</label><input id="whatsapp-template-name" name="template_name" value="${esc(waTemplate.template_name)}" minlength="1" maxlength="100" pattern="[a-z0-9_]+" autocomplete="off" required><small class="muted">Language: ${esc(waTemplate.language)}. Save the same language in Meta for this template.</small></div><button class="btn sm" type="submit">Save template name</button></form>${deliveryView()}`;
-  const paymentsView = () => onlinePayments.length ? `<p class="muted">Latest 100 online booking and membership payments. Captured payments that could not be applied are marked for owner review; resolve or refund them in Razorpay Dashboard.</p><div class="tbl-wrap" tabindex="0" role="region" aria-label="Online payments"><table class="bt"><thead><tr><th>Time</th><th>Type / reference</th><th>Payer</th><th>Gross</th><th>Credits</th><th>Cash</th><th>Status</th><th>Razorpay IDs</th></tr></thead><tbody>${onlinePayments.map((p) => `<tr><td>${esc(fmt(new Date(p.created_at * 1000)))}</td><td>${p.kind === "booking" ? `Booking ${esc(p.booking_reference || "")}` : `${esc(p.membership_plan)} membership`}</td><td>${esc(p.payer_name)}</td><td>${p.gross_paise != null ? inr(Number(p.gross_paise) / 100) : "&mdash;"}</td><td>${Number(p.credit_paise) > 0 ? "&minus;" + inr(Number(p.credit_paise) / 100) : "&mdash;"}</td><td>${inr(Number(p.amount_paise) / 100)}</td><td><strong>${esc(p.status)}</strong>${p.status === "paid_conflict" ? `<br><small>Owner review required</small>` : ""}</td><td><small style="overflow-wrap:anywhere">${esc(p.razorpay_order_id || "Creating order")}<br>${esc(p.razorpay_payment_id || "")}</small></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><div class="ico"><i data-lucide="credit-card"></i></div><h3>No online payments yet</h3><p>Verified Razorpay booking and membership payments will appear here.</p></div>`;
+  const paymentsView = () => onlinePayments.length ? `<p class="muted">Latest 100 online booking and membership payments. Captured payments that could not be applied are marked for owner review; resolve or refund them in Razorpay Dashboard.</p><div class="tbl-wrap" tabindex="0" role="region" aria-label="Online payments"><table class="bt"><thead><tr><th>${T("Time")}</th><th>Type / reference</th><th>Payer</th><th>Gross</th><th>Credits</th><th>${T("Cash")}</th><th>${T("Status")}</th><th>Razorpay IDs</th></tr></thead><tbody>${onlinePayments.map((p) => `<tr><td>${esc(fmt(new Date(p.created_at * 1000)))}</td><td>${p.kind === "booking" ? `Booking ${esc(p.booking_reference || "")}` : `${esc(p.membership_plan)} membership`}</td><td>${esc(p.payer_name)}</td><td>${p.gross_paise != null ? inr(Number(p.gross_paise) / 100) : "&mdash;"}</td><td>${Number(p.credit_paise) > 0 ? "&minus;" + inr(Number(p.credit_paise) / 100) : "&mdash;"}</td><td>${inr(Number(p.amount_paise) / 100)}</td><td><strong>${esc(p.status)}</strong>${p.status === "paid_conflict" ? `<br><small>Owner review required</small>` : ""}</td><td><small style="overflow-wrap:anywhere">${esc(p.razorpay_order_id || "Creating order")}<br>${esc(p.razorpay_payment_id || "")}</small></td></tr>`).join("")}</tbody></table></div>` : `<div class="empty"><div class="ico"><i data-lucide="credit-card"></i></div><h3>No online payments yet</h3><p>Verified Razorpay booking and membership payments will appear here.</p></div>`;
   const deliveryView = () => `<section class="card" aria-labelledby="wa-delivery-title"><div class="bk-top"><h2 id="wa-delivery-title" style="font-size:1.5rem">WhatsApp delivery tracking</h2><button class="btn alt sm" id="wa-refresh" type="button">Refresh statuses</button></div>
     <p class="note">${waDelivery.webhook_credentials_configured ? "Webhook credentials are configured. Meta must also verify the callback and subscribe to messages." : "Setup required: securely add WHATSAPP_APP_SECRET and WHATSAPP_WEBHOOK_VERIFY_TOKEN, then configure the Meta callback."}<br>Callback path: <code>/sajilo-api/whatsapp/webhook</code><br>Last signed status callback: ${waDelivery.last_status_received_at ? esc(fmt(new Date(waDelivery.last_status_received_at * 1000))) : "Not received yet"}</p>
     <p class="muted"><strong>Accepted is not delivered.</strong> Sent means Meta sent the message; only Delivered or Read confirms receipt. Unknown means the send result could not be confirmed. Past tests cannot be recovered. This list shows the latest 50 booking notifications and signed status updates; no new message is sent by refreshing.</p>
-    ${waDelivery.messages.length ? `<div class="tbl-wrap" tabindex="0" role="region" aria-label="WhatsApp delivery statuses"><table class="bt"><thead><tr><th>Time</th><th>Booking</th><th>Recipient</th><th>Status</th><th>Meta error</th><th>Template / message ID</th></tr></thead><tbody>${waDelivery.messages.map((m) => `<tr><td>${esc(fmt(new Date(m.updated_at * 1000)))}</td><td>${esc(m.booking_reference || "External / test")}</td><td>${m.recipient_suffix ? "••••" + esc(m.recipient_suffix) : "—"}</td><td><strong>${esc(m.status)}</strong><br><small>${esc(m.source === "webhook" ? "Meta callback" : "App send result")}</small></td><td>${m.error_code ? `<strong>${esc(m.error_code)}</strong><br>` : ""}${esc(m.error_message || "—")}</td><td>${esc(m.template_name || "Not recorded")}<br><small style="overflow-wrap:anywhere">${esc(m.id.startsWith("wamid.") ? m.id : "")}</small></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">No tracked notifications yet. New booking sends and authenticated Meta status callbacks will appear here.</p>`}</section>`;
-  const provView = () => feeForm() + (pvs.length ? pvs.map((p) => `<article class="card bk"><div class="bk-top"><strong>${esc(p.name)}</strong><span class="badge s-${esc(p.status)}">${esc(p.status)}</span></div><div class="meta"><span>${esc(p.category_name)}</span><span>${esc(p.city)}</span><span>${Number(p.experience)} yrs</span><span>${esc(p.email)}</span><span>${esc(p.mobile)}</span></div><p style="margin:0">${esc(p.bio)}</p>${[p.profile_photo, ...(p.work_photos || [])].filter(Boolean).length && p.status === "approved" ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${[p.profile_photo, ...(p.work_photos || [])].filter(Boolean).map((id) => `<div><img src="${photoUrl(id)}" alt="Photo of ${esc(p.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover;display:block"><button class="btn danger sm" style="margin-top:3px;width:100%" data-adph="${id}">Remove</button></div>`).join("")}</div>` : ""}<p style="margin:8px 0 0"><strong>Membership:</strong> ${p.membership_active ? `Active ${esc(p.membership_plan)} till ${esc(p.membership_expires)}` : p.membership_expires ? `Expired on ${esc(p.membership_expires)}` : "None"}</p>${p.status === "approved" ? `<div class="actions"><label class="sr" for="mm${p.id}" style="position:absolute;left:-999px">Payment method</label><select id="mm${p.id}" style="width:90px"><option>Cash</option><option>UPI</option><option>Other</option></select><label class="sr" for="ma${p.id}" style="position:absolute;left:-999px">Custom amount</label><input id="ma${p.id}" type="number" min="0" step="1" placeholder="Custom ₹ (optional)" style="width:130px">${fees.monthly ? `<button class="btn gold sm" data-mem="monthly" data-id="${p.id}">Activate monthly</button>` : ""}${fees.annual ? `<button class="btn gold sm" data-mem="annual" data-id="${p.id}">Activate annual</button>` : ""}</div>` : ""}<div class="actions"><label class="sr" for="pc${p.id}" style="position:absolute;left:-999px">Commission percent</label><input id="pc${p.id}" type="number" min="0" max="100" step="0.1" value="${p.commission_override ?? ""}" placeholder="Default ${comm.percent}%" style="width:120px"><button class="btn alt sm" data-comm="${p.id}">Save commission %</button></div><div class="actions"><button class="btn alt sm" data-reset="${p.id}">Password reset code</button>${p.status !== "approved" ? `<button class="btn sm" data-pv="approved" data-id="${p.id}">Approve</button>` : ""}${p.status !== "rejected" ? `<button class="btn alt sm" data-pv="rejected" data-id="${p.id}">Reject</button>` : ""}<button class="btn danger sm" data-provider-delete="${p.id}">Delete provider</button></div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No provider applications</h3><p>Applications from the provider registration page will land here.</p></div>`);
-  const catForm = (c = {}) => `<form class="card" data-cf="${c.id || ""}"><h3>${c.id ? "Edit " + esc(c.name) : "Add category"}</h3><div class="field"><label>Name<input name="name" value="${esc(c.name || "")}" required></label></div><div class="field"><label>Description<textarea name="description" rows="2" required>${esc(c.description || "")}</textarea></label></div><div class="row2"><div class="field"><label>Icon<select name="icon">${icons.map((i) => `<option ${i === c.icon ? "selected" : ""}>${i}</option>`).join("")}</select></label></div><div class="field"><label>Base price (INR ₹)<input name="base_price" type="number" min="0" step="0.01" value="${c.base_price ?? ""}" required></label></div></div><div class="actions"><button class="btn sm">${c.id ? "Save changes" : "Add category"}</button>${c.id ? `<button type="button" class="btn alt sm" data-cancel>Cancel</button>` : ""}</div></form>`;
-  const custForm = () => `<form class="card" id="customerForm"><h3>Add customer</h3><p class="muted">A one-time password-reset code will appear after creation. Share it privately so the customer can set a password.</p><div class="row2"><div class="field"><label for="new-customer-name">Full name</label><input id="new-customer-name" name="name" minlength="2" maxlength="100" autocomplete="name" required></div><div class="field"><label for="new-customer-mobile">Mobile number</label><input id="new-customer-mobile" name="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div></div><div class="field"><label for="new-customer-email">Email (optional)</label><input id="new-customer-email" name="email" type="email" maxlength="254" autocomplete="email"></div><button class="btn sm" type="submit">Add customer</button></form>${newCustomerReset ? `<div class="note" role="status"><strong>${esc(newCustomerReset.name)} ka account ban gaya.</strong><br>One-time reset code: <strong style="font-size:1.4rem;letter-spacing:.2em">${esc(newCustomerReset.code)}</strong><br><small>${newCustomerReset.expires} minutes mein expire hoga. Customer ko privately share karein.</small><div class="actions"><button class="btn alt sm" type="button" data-dismiss-customer-code>Hide code</button></div></div>` : ""}`;
+    ${waDelivery.messages.length ? `<div class="tbl-wrap" tabindex="0" role="region" aria-label="WhatsApp delivery statuses"><table class="bt"><thead><tr><th>${T("Time")}</th><th>${T("Booking")}</th><th>Recipient</th><th>${T("Status")}</th><th>Meta error</th><th>Template / message ID</th></tr></thead><tbody>${waDelivery.messages.map((m) => `<tr><td>${esc(fmt(new Date(m.updated_at * 1000)))}</td><td>${esc(m.booking_reference || "External / test")}</td><td>${m.recipient_suffix ? "••••" + esc(m.recipient_suffix) : "—"}</td><td><strong>${esc(m.status)}</strong><br><small>${esc(m.source === "webhook" ? "Meta callback" : "App send result")}</small></td><td>${m.error_code ? `<strong>${esc(m.error_code)}</strong><br>` : ""}${esc(m.error_message || "—")}</td><td>${esc(m.template_name || "Not recorded")}<br><small style="overflow-wrap:anywhere">${esc(m.id.startsWith("wamid.") ? m.id : "")}</small></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">No tracked notifications yet. New booking sends and authenticated Meta status callbacks will appear here.</p>`}</section>`;
+  const provView = () => feeForm() + (pvs.length ? pvs.map((p) => `<article class="card bk"><div class="bk-top"><strong>${esc(p.name)}</strong><span class="badge s-${esc(p.status)}">${esc(p.status)}</span></div><div class="meta"><span>${esc(p.category_name)}</span><span>${esc(p.city)}</span><span>${Number(p.experience)} yrs</span><span>${esc(p.email)}</span><span>${esc(p.mobile)}</span></div><p style="margin:0">${esc(p.bio)}</p>${[p.profile_photo, ...(p.work_photos || [])].filter(Boolean).length && p.status === "approved" ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${[p.profile_photo, ...(p.work_photos || [])].filter(Boolean).map((id) => `<div><img src="${photoUrl(id)}" alt="Photo of ${esc(p.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover;display:block"><button class="btn danger sm" style="margin-top:3px;width:100%" data-adph="${id}">${T("Remove")}</button></div>`).join("")}</div>` : ""}<p style="margin:8px 0 0"><strong>Membership:</strong> ${p.membership_active ? `Active ${esc(p.membership_plan)} till ${esc(p.membership_expires)}` : p.membership_expires ? `Expired on ${esc(p.membership_expires)}` : "None"}</p>${p.status === "approved" ? `<div class="actions"><label class="sr" for="mm${p.id}" style="position:absolute;left:-999px">Payment method</label><select id="mm${p.id}" style="width:90px"><option>${T("Cash")}</option><option>UPI</option><option>Other</option></select><label class="sr" for="ma${p.id}" style="position:absolute;left:-999px">Custom amount</label><input id="ma${p.id}" type="number" min="0" step="1" placeholder="Custom ₹ (optional)" style="width:130px">${fees.monthly ? `<button class="btn gold sm" data-mem="monthly" data-id="${p.id}">Activate monthly</button>` : ""}${fees.annual ? `<button class="btn gold sm" data-mem="annual" data-id="${p.id}">Activate annual</button>` : ""}</div>` : ""}<div class="actions"><label class="sr" for="pc${p.id}" style="position:absolute;left:-999px">Commission percent</label><input id="pc${p.id}" type="number" min="0" max="100" step="0.1" value="${p.commission_override ?? ""}" placeholder="Default ${comm.percent}%" style="width:120px"><button class="btn alt sm" data-comm="${p.id}">Save commission %</button></div><div class="actions"><button class="btn alt sm" data-reset="${p.id}">Password reset code</button>${p.status !== "approved" ? `<button class="btn sm" data-pv="approved" data-id="${p.id}">Approve</button>` : ""}${p.status !== "rejected" ? `<button class="btn alt sm" data-pv="rejected" data-id="${p.id}">Reject</button>` : ""}<button class="btn danger sm" data-provider-delete="${p.id}">Delete provider</button></div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No provider applications</h3><p>Applications from the provider registration page will land here.</p></div>`);
+  const catForm = (c = {}) => `<form class="card" data-cf="${c.id || ""}"><h3>${c.id ? "Edit " + esc(c.name) : "Add category"}</h3><div class="field"><label>${T("Name")}<input name="name" value="${esc(c.name || "")}" required></label></div><div class="field"><label>Description<textarea name="description" rows="2" required>${esc(c.description || "")}</textarea></label></div><div class="row2"><div class="field"><label>Icon<select name="icon">${icons.map((i) => `<option ${i === c.icon ? "selected" : ""}>${i}</option>`).join("")}</select></label></div><div class="field"><label>Base price (INR ₹)<input name="base_price" type="number" min="0" step="0.01" value="${c.base_price ?? ""}" required></label></div></div><div class="actions"><button class="btn sm">${c.id ? "Save changes" : "Add category"}</button>${c.id ? `<button type="button" class="btn alt sm" data-cancel>${T("Cancel")}</button>` : ""}</div></form>`;
+  const custForm = () => `<form class="card" id="customerForm"><h3>Add customer</h3><p class="muted">A one-time password-reset code will appear after creation. Share it privately so the customer can set a password.</p><div class="row2"><div class="field"><label for="new-customer-name">${T("Full name")}</label><input id="new-customer-name" name="name" minlength="2" maxlength="100" autocomplete="name" required></div><div class="field"><label for="new-customer-mobile">${T("Mobile number")}</label><input id="new-customer-mobile" name="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div></div><div class="field"><label for="new-customer-email">${T("Email (optional)")}</label><input id="new-customer-email" name="email" type="email" maxlength="254" autocomplete="email"></div><button class="btn sm" type="submit">Add customer</button></form>${newCustomerReset ? `<div class="note" role="status"><strong>${esc(newCustomerReset.name)} ka account ban gaya.</strong><br>One-time reset code: <strong style="font-size:1.4rem;letter-spacing:.2em">${esc(newCustomerReset.code)}</strong><br><small>${newCustomerReset.expires} minutes mein expire hoga. Customer ko privately share karein.</small><div class="actions"><button class="btn alt sm" type="button" data-dismiss-customer-code>Hide code</button></div></div>` : ""}`;
   const custView = () => custForm() + (cus.length ? cus.map((c) => `<article class="card bk"><div class="bk-top"><strong>${esc(c.name)}</strong><span class="badge">${Number(c.booking_count)} booking(s)</span></div><div class="meta">${c.email ? `<span>${esc(c.email)}</span>` : ""}<span>${esc(c.mobile)}</span>${c.last_phone ? `<span>Booking phone: ${esc(c.last_phone)}</span>` : ""}${c.last_address ? `<span>${esc(c.last_address)}</span>` : ""}<span>Joined ${esc((c.created_at || "").slice(0, 10))}</span></div><div class="actions"><button class="btn alt sm" data-reset="${c.id}">Password reset code</button><button class="btn danger sm" data-customer-delete="${c.id}">Delete and anonymize</button></div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No customers yet</h3><p>Customer sign-ups will appear here with their contact details.</p></div>`);
   const fbView = () => { const r = bks.filter((b) => b.rating); return r.length ? `<p class="muted">Average rating: <strong>${(r.reduce((t, b) => t + b.rating, 0) / r.length).toFixed(1)} / 5</strong> from ${r.length} review(s). Completed work value: <strong>${inr(bks.filter((b) => b.status === "Completed").reduce((t, b) => t + Number(b.price || 0), 0))}</strong></p>` + r.sort((a, b) => (b.feedback_at || "").localeCompare(a.feedback_at || "")).map((b) => `<article class="card bk"><div class="bk-top"><span class="ref">${esc(b.reference)}</span> <strong aria-label="${b.rating} out of 5">${stars(b.rating)}</strong></div><div class="meta"><span>${esc(b.category_name)}</span><span>Customer: ${esc(b.customer_name)}</span><span>Provider: ${esc(b.provider_name || "-")}</span></div>${b.feedback ? `<p style="margin:0">&ldquo;${esc(b.feedback)}&rdquo;</p>` : ""}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="star"></i></div><h3>No feedback yet</h3><p>Customer ratings appear here after completed jobs.</p></div>`; };
   const catView = () => `<div class="grid" style="align-items:start">${catForm()}${S.categories.map((c) => `<div class="card"><div class="ico">${catIco(c)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><p class="price">${inr(c.base_price)} &middot; ${c.provider_count} provider(s)</p><div class="actions"><label class="btn alt sm" style="cursor:pointer"><i data-lucide="image-up"></i> ${c.image_version != null ? "Change" : "Add"} image<input type="file" accept="image/png,image/jpeg,image/webp" data-img="${c.id}" hidden></label>${c.image_version != null ? `<button class="btn alt sm" data-imgdel="${c.id}">Remove image</button>` : ""}<button class="btn alt sm" data-edit="${c.id}"><i data-lucide="pencil"></i> Edit</button><button class="btn danger sm" data-del="${c.id}"><i data-lucide="trash-2"></i> Delete</button></div></div>`).join("")}</div>`;
@@ -668,17 +674,17 @@ async function owner() {
      <p class="muted">Create a provider account. Share the login details privately with the provider.</p>
      <div id="provider-form-error" role="alert"></div>
      <form id="add-provider-form">
-       <div class="field"><label for="provider-name">Full name</label><input id="provider-name" name="name" minlength="2" maxlength="100" autocomplete="name" required></div>
+       <div class="field"><label for="provider-name">${T("Full name")}</label><input id="provider-name" name="name" minlength="2" maxlength="100" autocomplete="name" required></div>
        <div class="row2"><div class="field"><label for="provider-email">Email / login ID</label><input id="provider-email" name="email" type="email" maxlength="254" autocomplete="off" required></div>
-       <div class="field"><label for="provider-mobile">Mobile number</label><input id="provider-mobile" name="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div></div>
+       <div class="field"><label for="provider-mobile">${T("Mobile number")}</label><input id="provider-mobile" name="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div></div>
        <div class="field"><label for="provider-password">Provider password</label><input id="provider-password" name="password" type="password" minlength="8" maxlength="128" autocomplete="new-password" aria-describedby="provider-password-help" required><small id="provider-password-help" class="muted">At least 8 characters. Do not use your admin password.</small></div>
        <div class="row2"><div class="field"><label for="provider-city">Location / city</label><input id="provider-city" name="city" value="${LOCATION}" minlength="2" maxlength="100" required></div>
        <div class="field"><label for="provider-category">Service category</label><select id="provider-category" name="category_id" required>${catOpts("", "Choose a trade")}</select></div></div>
-       <div class="row2"><div class="field"><label for="provider-experience">Years of experience</label><input id="provider-experience" name="experience" type="number" min="0" max="60" step="1" value="0" required></div>
+       <div class="row2"><div class="field"><label for="provider-experience">${T("Years of experience")}</label><input id="provider-experience" name="experience" type="number" min="0" max="60" step="1" value="0" required></div>
        <div class="field"><label for="provider-status">Account status</label><select id="provider-status" name="status"><option value="approved">Approved — ready for jobs</option><option value="pending">Pending — review later</option></select></div></div>
        <div class="field"><label for="provider-bio">About their work (optional)</label><textarea id="provider-bio" name="bio" rows="3" maxlength="1500"></textarea></div>
        <p class="muted">Approved providers appear in the public directory and can sign in. Pending providers cannot sign in until approved.</p>
-       <div class="actions"><button class="btn" type="submit">Create Provider</button><button class="btn alt" type="button" id="cancel-add-provider">Cancel</button></div>
+       <div class="actions"><button class="btn" type="submit">Create Provider</button><button class="btn alt" type="button" id="cancel-add-provider">${T("Cancel")}</button></div>
      </form>`;
      document.body.appendChild(dl);
      dl.addEventListener("close", () => dl.remove(), { once: true });
@@ -739,7 +745,7 @@ async function owner() {
        if (!customer) return;
        const dialog = document.createElement("dialog");
        dialog.setAttribute("aria-labelledby", "delete-customer-title");
-       dialog.innerHTML = `<h3 id="delete-customer-title">Delete ${esc(customer.name)}?</h3><p class="muted">This disables login and removes the customer's contact details, booking phone, address, map pin, notes and feedback. Booking dates, service/status, prices and payment history remain under “Deleted customer”. This cannot be undone. Pending, approved or accepted bookings and an active Razorpay checkout must be resolved first.</p><div class="actions"><button class="btn danger" value="yes">Delete and anonymize</button><button class="btn alt" value="no">Cancel</button></div>`;
+       dialog.innerHTML = `<h3 id="delete-customer-title">Delete ${esc(customer.name)}?</h3><p class="muted">This disables login and removes the customer's contact details, booking phone, address, map pin, notes and feedback. Booking dates, service/status, prices and payment history remain under “Deleted customer”. This cannot be undone. Pending, approved or accepted bookings and an active Razorpay checkout must be resolved first.</p><div class="actions"><button class="btn danger" value="yes">Delete and anonymize</button><button class="btn alt" value="no">${T("Cancel")}</button></div>`;
        document.body.appendChild(dialog); dialog.showModal();
        dialog.querySelectorAll("button").forEach((choice) => choice.onclick = () => {
          const shouldDelete = choice.value === "yes"; dialog.close(); dialog.remove();
@@ -776,7 +782,7 @@ async function owner() {
       if (!provider) return;
       const dl = document.createElement("dialog");
       dl.setAttribute("aria-labelledby", "delete-provider-title");
-      dl.innerHTML = `<h3 id="delete-provider-title">Delete ${esc(provider.name)}?</h3><p class="muted">This permanently removes the provider's login, profile, photos, and membership records. Existing bookings and the provider name in their history will be kept. Deletion is blocked while Approved or Accepted jobs are assigned; reassign or cancel those first.</p><div class="actions"><button class="btn danger" value="y">Delete provider</button><button class="btn alt" value="n">Cancel</button></div>`;
+      dl.innerHTML = `<h3 id="delete-provider-title">Delete ${esc(provider.name)}?</h3><p class="muted">This permanently removes the provider's login, profile, photos, and membership records. Existing bookings and the provider name in their history will be kept. Deletion is blocked while Approved or Accepted jobs are assigned; reassign or cancel those first.</p><div class="actions"><button class="btn danger" value="y">Delete provider</button><button class="btn alt" value="n">${T("Cancel")}</button></div>`;
       document.body.appendChild(dl); dl.showModal();
       dl.querySelectorAll("button").forEach((button) => button.onclick = () => {
         const shouldDelete = button.value === "y"; dl.close(); dl.remove();
@@ -799,7 +805,7 @@ async function owner() {
     app.querySelectorAll("[data-edit]").forEach((b) => b.onclick = () => { const c = S.categories.find((x) => String(x.id) === b.dataset.edit); b.closest(".card").outerHTML = catForm(c); icons_(); const f = $(`[data-cf="${c.id}"]`); $("input", f).focus(); $("[data-cancel]", f).onclick = draw; f.onsubmit = (e) => { e.preventDefault(); const d = Object.fromEntries(new FormData(f)); d.base_price = Number(d.base_price); act(() => api("/owner/categories/" + c.id, { method: "PATCH", body: d }), "Category saved."); }; });
     app.querySelectorAll("[data-del]").forEach((b) => b.onclick = () => {
       const c = S.categories.find((x) => String(x.id) === b.dataset.del); const dl = document.createElement("dialog");
-      dl.innerHTML = `<h3>Delete ${esc(c.name)}?</h3><p class="muted">This cannot be undone. Categories with bookings or providers cannot be deleted.</p><div class="actions"><button class="btn danger" value="y">Delete</button><button class="btn alt" value="n">Cancel</button></div>`;
+      dl.innerHTML = `<h3>Delete ${esc(c.name)}?</h3><p class="muted">This cannot be undone. Categories with bookings or providers cannot be deleted.</p><div class="actions"><button class="btn danger" value="y">Delete</button><button class="btn alt" value="n">${T("Cancel")}</button></div>`;
       document.body.appendChild(dl); dl.showModal();
       dl.querySelectorAll("button").forEach((x) => x.onclick = () => { const y = x.value === "y"; dl.close(); dl.remove(); if (y) act(() => api("/owner/categories/" + c.id, { method: "DELETE" }), "Category deleted."); });
       dl.addEventListener("cancel", () => dl.remove());
@@ -819,6 +825,32 @@ const C = window.SajiloCustomer({
 const R = window.SajiloReferrals({
   S, $, app, esc, inr, api, toast, icons_, show, go, errBox, pay: startRazorpayPayment,
   isBusy: () => busy, setBusy: (v) => { busy = v; },
+});
+/* Language switching: never erase typed input, consents or an open payment dialog. */
+function langNote(m) {
+  let n = $("#langNote");
+  if (!m) { if (n) n.remove(); return; }
+  if (!n) { n = document.createElement("p"); n.id = "langNote"; n.className = "lang-note wrap"; n.setAttribute("role", "status"); n.setAttribute("data-testid", "text-lang-note"); app.before(n); }
+  n.textContent = m; n.setAttribute("lang", I.lang);
+}
+app.addEventListener("input", () => { formDirty = true; });
+app.addEventListener("change", (e) => { if (!e.target.closest("#hs, #oq, [data-lang-switch]")) formDirty = true; });
+I.onChange((l) => {
+  const dialogOpen = !!document.querySelector("dialog[open]");
+  if (formDirty || dialogOpen || busy) {
+    // Never redraw: keep typed values, files, consents and any payment step exactly as they are.
+    // The held screen and document lang stay truthfully in the language the screen is drawn in.
+    const keep = I.held || shownLang;
+    if (keep !== l) {
+      I.hold(keep);
+      langNote(I.TU("Language changed to {to}. This screen stays in {from} until you leave it, so your entries, consent and payment step are kept.", { to: I.NAMES[l], from: I.NAMES[keep] }));
+      return;
+    }
+    // Switched back to the language this screen is drawn in: nothing to redraw.
+    I.release(); langNote(""); return;
+  }
+  I.release();
+  const y = window.scrollY; route().then(() => window.scrollTo(0, y));
 });
 (async () => { try { await loadSession(); } catch (e) { toast(e.message); } route(); })();
 })();
