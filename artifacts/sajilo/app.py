@@ -14,6 +14,7 @@ from server.customer import customer
 from server.scheduling import scheduling
 from server.arrival import arrival, purge_locations, start_retention_worker
 from server.referrals import referrals
+from server.provider_applications import provider_applications
 from server.emergency import EMERGENCY_CONTACTS, VERIFIED_ON
 
 
@@ -46,12 +47,20 @@ def create_app():
     app.register_blueprint(scheduling)
     app.register_blueprint(arrival)
     app.register_blueprint(referrals)
+    app.register_blueprint(provider_applications)
     start_retention_worker()
 
     @app.cli.command("cleanup-customer-photos")
     def cleanup_customer_photos():
         """Retry expired-upload and replaced-image cleanup from durable queues."""
         from server.customer_storage import cleanup
+        from server.database import get_db
+        cleanup(get_db(), limit=100)
+
+    @app.cli.command("cleanup-provider-documents")
+    def cleanup_provider_documents():
+        """Remove expired drafts and reviewed provider IDs; retry private-object deletion."""
+        from server.provider_storage import cleanup
         from server.database import get_db
         cleanup(get_db(), limit=100)
 

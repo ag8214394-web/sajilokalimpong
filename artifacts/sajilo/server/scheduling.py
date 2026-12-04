@@ -8,8 +8,9 @@ import uuid
 from datetime import datetime, timedelta, timezone, date
 from zoneinfo import ZoneInfo
 from flask import Blueprint, g, jsonify, request
-from .database import get_db
+from .database import booking_record, get_db
 from .security import APIError, body, integer, require_role, text
+from .arrival import stop_tracking
 
 scheduling = Blueprint("scheduling", __name__, url_prefix="/sajilo-api")
 IST = ZoneInfo("Asia/Kolkata")
@@ -98,8 +99,15 @@ def provider_problem(db, provider_id, start, end, exclude=None):
     return "This provider already has a booking in this time window." if conflict else None
 
 
-def slot_data(db, row, preferred=None):
+def slot_data(db, row, preferred=None, exclude_booking=None):
     remaining = max(0, row["capacity"] - row["reserved"])
+    booking_busy = bool(row["booking_busy"])
+    if exclude_booking is not None and row["provider_id"]:
+        booking_busy = bool(db.execute("""SELECT 1 FROM bookings b WHERE b.provider_id=?
+            AND b.id<>? AND b.status IN ('Pending','Approved','Accepted')
+            AND b.scheduled_at::timestamptz<? AND
+            COALESCE(b.schedule_end_at,b.scheduled_at::timestamptz+interval '1 hour')>? LIMIT 1""",
+            (row["provider_id"], exclude_booking, row["end_at"], row["start_at"])).fetchone())
     reason = (row["service_reason"] or "This service is paused.") if not row["service_available"] else None
     if not reason and not row["enabled"]:
         reason = row["reason"] or "This slot is closed."
@@ -111,9 +119,9 @@ def slot_data(db, row, preferred=None):
         reason = "This provider is no longer available."
     if not reason and row["provider_id"]:
         reason = (row["provider_reason"] or "This provider is unavailable.") if not row["provider_available"] else (
-            row["busy_reason"] or ("This provider already has a booking in this time window." if row["booking_busy"] else None))
+            row["busy_reason"] or ("This provider already has a booking in this time window." if booking_busy else None))
     if not reason and preferred and not row["provider_id"]:
-        reason = provider_problem(db, preferred, row["start_at"], row["end_at"])
+        reason = provider_problem(db, preferred, row["start_at"], row["end_at"], exclude_booking)
     return dict(id=row["id"], category_id=row["category_id"], provider_id=row["provider_id"],
                 provider_name=row["provider_name"], start_at=iso(row["start_at"]), end_at=iso(row["end_at"]),
                 capacity=row["capacity"], remaining=remaining, available=not bool(reason),
@@ -176,7 +184,7 @@ def refresh_alerts(db, category_id=None, notify=True):
             db.execute("UPDATE availability_subscriptions SET last_available=? WHERE id=?", (available, sub["id"]))
 
 
-def reserve(db, category_id, provider_id, scheduled, slot_id):
+def reserve(db, category_id, provider_id, scheduled, slot_id, exclude_booking=None):
     """Validate while holding the existing global booking lock; insertion follows in same transaction."""
     problem = service_problem(db, category_id)
     if problem:
@@ -187,7 +195,7 @@ def reserve(db, category_id, provider_id, scheduled, slot_id):
             raise APIError("Select a published available time slot. Refresh the booking form.", 409)
         # Compatibility for old clients until the owner first publishes this service's schedule.
         end = scheduled + timedelta(hours=1)
-        problem = provider_problem(db, provider_id, scheduled, end)
+        problem = provider_problem(db, provider_id, scheduled, end, exclude_booking)
         if problem:
             raise APIError(problem, 409)
         return provider_id, None, end
@@ -198,10 +206,115 @@ def reserve(db, category_id, provider_id, scheduled, slot_id):
         raise APIError("This slot belongs to a different provider.", 409)
     if row["start_at"] != scheduled:
         raise APIError("The selected slot time does not match. Refresh availability.", 409)
-    data = slot_data(db, row, provider_id)
+    data = slot_data(db, row, provider_id, exclude_booking)
     if not data["available"]:
         raise APIError(data["reason"], 409)
     return row["provider_id"] or provider_id, row["id"], row["end_at"]
+
+
+def customer_booking(db, booking_id, lock=False):
+    if lock:
+        account = db.execute("SELECT status,auth_version FROM users WHERE id=? AND role='customer' FOR UPDATE",
+                             (g.user["id"],)).fetchone()
+        if not account or account["status"] != "approved" or account["auth_version"] != g.user["auth_version"]:
+            raise APIError("Your session expired. Please sign in again.", 401)
+    row = db.execute("SELECT * FROM bookings WHERE id=? AND customer_id=?" +
+                     (" FOR UPDATE" if lock else ""), (booking_id, g.user["id"])).fetchone()
+    if not row:
+        raise APIError("Booking not found.", 404)
+    if row["status"] not in ("Pending", "Approved"):
+        if row["status"] == "Accepted":
+            raise APIError("Your provider has accepted or started this job. Contact them or Sajilo to coordinate a time change.", 409)
+        raise APIError("This booking has ended or was cancelled. Create a new booking instead.", 409)
+    if instant(row["scheduled_at"]) <= datetime.now(timezone.utc):
+        raise APIError("Past appointments cannot be rescheduled.", 409)
+    return row
+
+
+@scheduling.get("/customer/bookings/<int:booking_id>/reschedule-slots")
+@require_role("customer")
+def reschedule_slots(booking_id):
+    db = get_db()
+    booking = customer_booking(db, booking_id)
+    try:
+        day = date.fromisoformat(request.args.get("date", ""))
+        today = datetime.now(IST).date()
+        if day < today or day > (datetime.now(IST) + timedelta(days=365)).date():
+            raise ValueError()
+    except ValueError:
+        raise APIError("Choose a date within the next year in Asia/Kolkata.")
+    start = datetime.combine(day, datetime.min.time(), IST)
+    rows = scope_slots(db, booking["category_id"], booking["provider_id"], start, start + timedelta(days=1))
+    slots = [slot_data(db, r, booking["provider_id"], booking_id) for r in rows]
+    return jsonify(timezone="Asia/Kolkata", date=day.isoformat(), slots=slots,
+                   available=any(s["available"] and s["id"] != booking["slot_id"] for s in slots),
+                   current_slot_id=booking["slot_id"])
+
+
+@scheduling.post("/customer/bookings/<int:booking_id>/reschedule")
+@require_role("customer")
+def reschedule_booking(booking_id):
+    data = body()
+    if set(data) != {"slot_id"}:
+        raise APIError("Select one available appointment slot.")
+    slot_id = integer(data, "slot_id")
+    db = get_db()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        booking = customer_booking(db, booking_id, lock=True)
+        slot = db.execute("SELECT * FROM working_slots WHERE id=?", (slot_id,)).fetchone()
+        if not slot or slot["category_id"] != booking["category_id"]:
+            raise APIError("Choose a valid slot for this service.", 409)
+        if slot_id == booking["slot_id"] or slot["start_at"] == instant(booking["scheduled_at"]):
+            raise APIError("Choose a different appointment time.", 409)
+        refresh_alerts(db, booking["category_id"], False)
+        provider_id, reserved_slot, end_at = reserve(
+            db, booking["category_id"], booking["provider_id"], slot["start_at"], slot_id,
+            exclude_booking=booking_id,
+        )
+        # A newly chosen time is a fresh request for owner review. In particular, moving an
+        # already Approved appointment must not imply the provider has reconfirmed it.
+        old_status = booking["status"]
+        old_start = booking["scheduled_at"]
+        old_slot = booking["slot_id"]
+        new_status = "Pending"
+        stop_tracking(db, booking_id, "Location sharing ended because the appointment was rescheduled.")
+        db.execute("""UPDATE bookings SET scheduled_at=?,slot_id=?,schedule_end_at=?,provider_id=?,status=?
+                      WHERE id=?""",
+                   (iso(slot["start_at"]), reserved_slot, end_at, provider_id, new_status, booking_id))
+        db.execute("""INSERT INTO booking_schedule_changes
+            (booking_id,changed_by,previous_scheduled_at,new_scheduled_at,previous_slot_id,new_slot_id,
+             previous_status,new_status)
+            VALUES (?,?,?,?,?,?,?,?)""",
+                   (booking_id, g.user["id"], old_start, iso(slot["start_at"]), old_slot,
+                    reserved_slot, old_status, new_status))
+        refresh_alerts(db, booking["category_id"])
+    from .marketplace import notify_customer
+    try:
+        notify_customer(booking_id, "your appointment time changed and is waiting for Sajilo review.")
+    except Exception:
+        from flask import current_app
+        current_app.logger.exception("Could not send appointment reschedule update")
+    result = booking_record(booking_id, keep_code=True)
+    result["message"] = "Appointment rescheduled. Sajilo must review the updated time."
+    return jsonify(result)
+
+
+@scheduling.get("/bookings/<int:booking_id>/schedule-history")
+@require_role("customer", "provider", "admin")
+def schedule_history(booking_id):
+    db = get_db()
+    booking = db.execute("SELECT customer_id,provider_id FROM bookings WHERE id=?", (booking_id,)).fetchone()
+    if not booking or not (
+        g.user["role"] == "admin" or
+        (g.user["role"] == "customer" and booking["customer_id"] == g.user["id"]) or
+        (g.user["role"] == "provider" and booking["provider_id"] == g.user["id"])
+    ):
+        raise APIError("Booking not found.", 404)
+    rows = db.execute("""SELECT previous_scheduled_at,new_scheduled_at,previous_slot_id,new_slot_id,
+        previous_status,new_status,created_at
+        FROM booking_schedule_changes WHERE booking_id=? ORDER BY id""", (booking_id,)).fetchall()
+    return jsonify([dict(row) for row in rows])
 
 
 def validate_assignment(db, booking, provider_id, status):

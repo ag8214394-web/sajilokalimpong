@@ -31,6 +31,13 @@ jobs require cancellation/reassignment first.
   `PATCH /availability-notifications/:id` marks read. No external messages.
 - Real mutations re-baseline expired slots, then emit one in-app notification per
   unavailable→available edge; repeated edits don't duplicate it. Alerts never reserve slots.
+- Customers may reschedule only their own future Pending or Approved booking by selecting
+  a real currently available slot for the same service and compatible provider. The old
+  reservation remains held until the new slot passes the same atomic capacity/provider
+  checks and the booking update commits. A successful change preserves reference and
+  payment/credit facts, clears any old arrival-sharing point, records the old/new schedule,
+  and sets status to Pending for owner review (including a previously Approved booking).
+  Accepted/dispatched and ended bookings require provider/Sajilo coordination or a new request.
 
 ## Explicit dispatch and location consent
 

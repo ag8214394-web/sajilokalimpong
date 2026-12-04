@@ -43,6 +43,8 @@ def start_retention_worker():
                 with connect() as db:
                     if db.execute("SELECT pg_try_advisory_xact_lock(727403)").fetchone()[0]:
                         purge_locations(db)
+                        from .provider_storage import cleanup as cleanup_provider_documents
+                        cleanup_provider_documents(db, limit=1)
             except Exception:
                 logging.getLogger(__name__).warning("Provider location retention sweep failed; it will retry.")
             time.sleep(60)

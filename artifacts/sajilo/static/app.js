@@ -237,7 +237,7 @@ const cityList = () => `<datalist id="cities">${[...new Set([LOCATION, ...S.loca
 /* guard + routing */
 const routes = {
   "/": home, "/home": home, "/contact": contactPage, "/cancellation-refunds": policyPage, "/services": services, "/book": book, "/login": () => authPage("customer", "login"), "/signup": () => authPage("customer", "signup"),
-  "/dashboard": dashboard, "/provider/login": () => authPage("provider", "login"), "/provider/register": async () => { await ensureApplicationCategories(); authPage("provider", "signup"); },
+  "/dashboard": dashboard, "/provider/login": () => authPage("provider", "login"), "/provider/register": async () => { await ensureApplicationCategories(); await providerApplicationPage(); },
   "/provider/dashboard": providerDash, "/profile": () => C.profilePage(), "/favorites": () => C.favoritesPage(), "/owner-admin": owner, "/schedule": () => SJ.schedulePage(), "/alerts": () => SJ.alertsPage(), "/forgot-password": () => resetPage("customer"), "/provider/forgot-password": () => resetPage("provider"), "/owner-admin/recover": recoverPage, "/rewards": () => R.rewardsPage(), "/rewards-settings": () => R.settingsPage(),
 };
 const PUBLIC_AUTH_PAGES = new Set(["/login", "/signup", "/provider/login", "/provider/register", "/forgot-password", "/provider/forgot-password", "/owner-admin", "/owner-admin/recover", "/contact", "/cancellation-refunds"]);
@@ -369,7 +369,11 @@ function authPage(role, mode) {
   const title = prov ? (signup ? T("Apply as a provider") : T("Provider log in")) : signup ? T("Create your account") : T("Welcome back");
   const alt = prov ? (signup ? `Already approved? <a href="/provider/login" data-link>${T("Log in")}</a>` : `New here? <a href="/provider/register" data-link>${T("Apply to join")}</a>`) : signup ? `Have an account? <a href="/login" data-link>${T("Log in")}</a>` : `New to Sajilo? <a href="/signup" data-link>${T("Sign up")}</a>`;
   const extra = prov && signup ? `<div class="row2"><div class="field"><label for="city">${T("Location")}</label><input id="city" list="cities" value="${LOCATION}" required>${cityList()}</div><div class="field"><label for="cat">${T("Your trade")}</label><select id="cat" required>${catOpts("", T("Choose a trade"))}</select></div></div>
-  <div class="field"><label for="exp">${T("Years of experience")}</label><input id="exp" type="number" min="0" max="60" required></div><div class="field"><label for="bio">${T("About your work")}</label><textarea id="bio" rows="3" required></textarea></div>` : "";
+  <div class="field"><label for="exp">${T("Years of experience")}</label><input id="exp" type="number" min="0" max="60" required></div><div class="field"><label for="bio">${T("About your work")}</label><textarea id="bio" rows="3"></textarea></div>
+  <div class="field"><label for="provider-id-type">${T("Government ID type")}</label><select id="provider-id-type" required><option value="masked_aadhaar">${T("Masked Aadhaar")}</option><option value="government_id">${T("Another government ID")}</option></select></div>
+  <div class="field"><label for="provider-id-file">${T("Upload identity document")}</label><input id="provider-id-file" type="file" accept="application/pdf,image/jpeg,image/png" required><small class="muted">${T("PDF, JPEG or PNG, up to 5 MB.")}</small></div>
+  <div class="note">${T("Upload a masked Aadhaar only, or choose another government ID. Do not upload Aadhaar OTPs or biometrics. Sajilo admins review this document only for your provider application; this is not a government, police or background check. The file is scheduled for deletion 90 days after approval, rejection or a request for a replacement. Draft applications without an uploaded ID are scheduled for deletion after 24 hours; cleanup can be delayed while the server is asleep.")}</div>
+  <label class="check-row"><input id="provider-id-consent" type="checkbox" required> <span>${T("I consent to Sajilo securely storing this document for application review, limited admin access, and deletion under the privacy policy.")} <a href="/privacy-policy" target="_blank" rel="noopener">${T("Privacy Policy")}</a></span></label>` : "";
   show(`<div class="auth card" style="padding:28px"><p class="eyebrow" style="color:var(--red)">${prov ? T("Sajilo for providers") : "Sajilo"}</p><h1 style="font-size:2.2rem">${title}</h1>${prov && signup ? `<div class="note">${T("Applications are reviewed by our team. You can log in once approved.")}</div>` : ""}<div id="msg"></div>
   <form id="af" novalidate>${signup ? `<div class="field"><label for="name">${T("Full name")}</label><input id="name" autocomplete="name" required></div><div class="field"><label for="mobile">${T("Mobile number")}</label><input id="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div>` : ""}
   ${signup ? `<div class="field"><label for="email">Email${prov ? "" : " (optional)"}</label><input id="email" type="email" autocomplete="email" ${prov ? "required" : ""}></div>` : `<div class="field"><label for="email">${T("Mobile number or email")}</label><input id="email" type="text" autocomplete="username" placeholder="98XXXXXXXX" required></div>`}
@@ -384,12 +388,102 @@ function authPage(role, mode) {
       let body;
       if (signup) { body = { name: v("name"), email: v("email"), mobile: v("mobile"), password: $("#pw").value, role }; if (!prov) Object.assign(body, R.signupBody()); if (prov) Object.assign(body, { city: v("city"), category_id: Number(v("cat")), experience: Number(v("exp")), bio: v("bio") }); }
       else body = { identifier: v("email"), password: $("#pw").value, role };
+      if (signup && prov) {
+        const file = $("#provider-id-file").files[0];
+        if (!$("#provider-id-consent").checked) throw new Error(T("Consent to identity-document review is required."));
+        if (!file) throw new Error(T("Upload a government ID to submit your application."));
+        if (file.size > 5 * 1024 * 1024) throw new Error(T("Choose a document no larger than 5 MB."));
+        if (!["application/pdf", "image/jpeg", "image/png"].includes(file.type)) throw new Error(T("Upload a PDF, JPEG or PNG document."));
+        const started = await api("/provider-applications", { method: "POST", body: {
+          name: v("name"), email: v("email"), mobile: v("mobile"), password: $("#pw").value,
+          category_id: Number(v("cat")), city: v("city"), experience: Number(v("exp")),
+          bio: v("bio"), identity_consent: true,
+        } });
+        sessionStorage.setItem("sajilo.provider.application", started.application_token);
+        const upload = await api("/provider-applications/upload-url", { method: "POST", body: {
+          application_token: started.application_token, size: file.size, content_type: file.type,
+          document_type: $("#provider-id-type").value, identity_consent: true,
+        } });
+        const stored = await fetch(upload.upload_url, { method: "PUT", headers: { "Content-Type": file.type }, body: file, credentials: "omit" });
+        if (!stored.ok) throw new Error(T("Private document upload failed. Please resume your application and try again."));
+        await api("/provider-applications/submit", { method: "POST", body: {
+          application_token: started.application_token, upload_id: upload.upload_id,
+        } });
+        return providerApplicationPage();
+      }
       const r = await api(signup ? "/auth/register" : "/auth/login", { method: "POST", body });
       await loadSession();
       if (signup && prov) return show(`<div class="auth"><div class="empty"><div class="ico"><i data-lucide="clipboard-check"></i></div><h2>${T("Application submitted")}</h2><p>${esc(TM(r.message || T("Our team will review your details. You will be able to log in once approved.")))}</p><a class="btn" href="/" data-link>${T("Back home")}</a></div></div>`);
       toast(signup ? T("Welcome to Sajilo.") : T("Logged in."));
       go(prov ? "/provider/dashboard" : "/dashboard");
-    } catch (er) { $("#msg").innerHTML = errBox(er.message); icons_(); } finally { busy = false; btn.disabled = false; }
+    } catch (er) { const resume = prov && signup && sessionStorage.getItem("sajilo.provider.application") ? `<p><a class="btn alt sm" href="/provider/register" data-link>${T("Resume secure application")}</a></p>` : ""; $("#msg").innerHTML = errBox(er.message) + resume; icons_(); } finally { busy = false; btn.disabled = false; }
+  };
+}
+
+async function providerApplicationPage() {
+  const key = "sajilo.provider.application", applicationToken = sessionStorage.getItem(key);
+  if (!applicationToken) return authPage("provider", "signup");
+  let current;
+  try {
+    current = await api("/provider-applications/status", { method: "POST", body: { application_token: applicationToken } });
+  } catch (error) {
+    show(`<div class="auth card"><h1>${T("Provider application")}</h1><div>${errBox(error.message)}</div><p class="muted">${T("If your application was already withdrawn or the draft expired, start a new application.")}</p><button class="btn" type="button" id="newProviderApplication">${T("Start a new application")}</button></div>`);
+    $("#newProviderApplication").onclick = () => { sessionStorage.removeItem(key); authPage("provider", "signup"); };
+    return;
+  }
+  const statusLabels = { draft: T("Draft — document upload needed"), submitted: T("Application submitted for review"), needs_resubmission: T("A replacement document is requested"), approved: T("Application approved"), rejected: T("Application not approved") };
+  show(`<div class="auth card" style="padding:28px"><p class="eyebrow">${T("Sajilo for providers")}</p><h1>${T("Provider application")}</h1><p><span class="badge">${statusLabels[current.status] || T("Application status")}</span></p>
+    ${current.review_reason ? `<div class="note">${T("Owner review note")}: ${orig(esc(current.review_reason))}</div>` : ""}
+    ${current.status === "draft" || current.status === "needs_resubmission" ? `<div id="provider-resubmit"></div>` : ""}
+    ${current.status === "submitted" ? `<p class="muted">${T("Your identity document is private and can be reviewed only by Sajilo admins. It is not shared with customers or providers.")}</p><button class="btn danger sm" type="button" id="withdrawProviderApplication">${T("Withdraw application and delete ID")}</button>` : ""}
+    ${current.status === "approved" ? `<p class="muted">${T("You can now sign in to the provider portal.")}</p><a class="btn" href="/provider/login" data-link>${T("Provider log in")}</a>` : ""}
+    ${current.status === "rejected" ? `<p class="muted">${T("Your uploaded document is scheduled for deletion 90 days after the decision. Contact Sajilo support if you need to request earlier removal.")}</p>` : ""}
+    <p><a href="/privacy-policy" target="_blank" rel="noopener">${T("Privacy Policy")}</a></p></div>`);
+  if (current.status === "approved") sessionStorage.removeItem(key);
+  if (current.status === "draft" || current.status === "needs_resubmission") bindProviderDocumentForm(applicationToken);
+  const withdraw = $("#withdrawProviderApplication");
+  if (withdraw) withdraw.onclick = async () => {
+    if (!confirm(T("Withdraw this provider application and queue its private ID document for deletion?"))) return;
+    if (busy) return;
+    busy = true; withdraw.disabled = true;
+    try {
+      const result = await api("/provider-applications/withdraw", { method: "POST", body: { application_token: applicationToken } });
+      sessionStorage.removeItem(key);
+      show(`<div class="auth card"><h1>${T("Application withdrawn")}</h1><p>${esc(TM(result.message))}</p><button class="btn" type="button" id="newProviderApplication">${T("Apply again")}</button></div>`);
+      $("#newProviderApplication").onclick = () => authPage("provider", "signup");
+    } catch (error) { toast(error.message); } finally { busy = false; }
+  };
+}
+
+function bindProviderDocumentForm(applicationToken) {
+  const host = $("#provider-resubmit");
+  if (!host) return;
+  host.innerHTML = `<form id="provider-resubmit-form"><div class="field"><label for="provider-resubmit-type">${T("Government ID type")}</label><select id="provider-resubmit-type"><option value="masked_aadhaar">${T("Masked Aadhaar")}</option><option value="government_id">${T("Another government ID")}</option></select></div>
+    <div class="field"><label for="provider-resubmit-file">${T("Upload identity document")}</label><input id="provider-resubmit-file" type="file" accept="application/pdf,image/jpeg,image/png" required><small class="muted">${T("PDF, JPEG or PNG, up to 5 MB.")}</small></div>
+    <div class="note">${T("Use masked Aadhaar only. Never upload Aadhaar OTPs or biometrics. Only Sajilo admins can review the document for this application.")}</div>
+    <label class="check-row"><input id="provider-resubmit-consent" type="checkbox" required> <span>${T("I consent to private admin review and the stated document retention period.")}</span></label>
+    <button class="btn" type="submit">${T("Upload replacement and resubmit")}</button><div id="provider-resubmit-msg" role="status"></div></form>`;
+  $("#provider-resubmit-form").onsubmit = async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    const file = $("#provider-resubmit-file").files[0], consent = $("#provider-resubmit-consent").checked;
+    if (!consent) return toast(T("Consent to identity-document review is required."));
+    if (!file || file.size > 5 * 1024 * 1024 || !["application/pdf", "image/jpeg", "image/png"].includes(file.type)) return toast(T("Choose a PDF, JPEG or PNG document under 5 MB."));
+    busy = true;
+    const button = event.submitter; button.disabled = true;
+    try {
+      const upload = await api("/provider-applications/upload-url", { method: "POST", body: {
+        application_token: applicationToken, size: file.size, content_type: file.type,
+        document_type: $("#provider-resubmit-type").value, identity_consent: true,
+      } });
+      const response = await fetch(upload.upload_url, { method: "PUT", headers: { "Content-Type": file.type }, body: file, credentials: "omit" });
+      if (!response.ok) throw new Error(T("Private document upload failed. Please try again."));
+      await api("/provider-applications/submit", { method: "POST", body: { application_token: applicationToken, upload_id: upload.upload_id } });
+      await providerApplicationPage();
+    } catch (error) {
+      const message = $("#provider-resubmit-msg");
+      if (message) message.innerHTML = errBox(error.message);
+    } finally { busy = false; if (button.isConnected) button.disabled = false; }
   };
 }
 
@@ -665,7 +759,17 @@ async function owner() {
     <p class="note">${waDelivery.webhook_credentials_configured ? "Webhook credentials are configured. Meta must also verify the callback and subscribe to messages." : "Setup required: securely add WHATSAPP_APP_SECRET and WHATSAPP_WEBHOOK_VERIFY_TOKEN, then configure the Meta callback."}<br>Callback path: <code>/sajilo-api/whatsapp/webhook</code><br>Last signed status callback: ${waDelivery.last_status_received_at ? esc(fmt(new Date(waDelivery.last_status_received_at * 1000))) : "Not received yet"}</p>
     <p class="muted"><strong>Accepted is not delivered.</strong> Sent means Meta sent the message; only Delivered or Read confirms receipt. Unknown means the send result could not be confirmed. Past tests cannot be recovered. This list shows the latest 50 booking notifications and signed status updates; no new message is sent by refreshing.</p>
     ${waDelivery.messages.length ? `<div class="tbl-wrap" tabindex="0" role="region" aria-label="WhatsApp delivery statuses"><table class="bt"><thead><tr><th>${T("Time")}</th><th>${T("Booking")}</th><th>Recipient</th><th>${T("Status")}</th><th>Meta error</th><th>Template / message ID</th></tr></thead><tbody>${waDelivery.messages.map((m) => `<tr><td>${esc(fmt(new Date(m.updated_at * 1000)))}</td><td>${esc(m.booking_reference || "External / test")}</td><td>${m.recipient_suffix ? "••••" + esc(m.recipient_suffix) : "—"}</td><td><strong>${esc(m.status)}</strong><br><small>${esc(m.source === "webhook" ? "Meta callback" : "App send result")}</small></td><td>${m.error_code ? `<strong>${esc(m.error_code)}</strong><br>` : ""}${esc(m.error_message || "—")}</td><td>${esc(m.template_name || "Not recorded")}<br><small style="overflow-wrap:anywhere">${esc(m.id.startsWith("wamid.") ? m.id : "")}</small></td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">No tracked notifications yet. New booking sends and authenticated Meta status callbacks will appear here.</p>`}</section>`;
-  const provView = () => feeForm() + (pvs.length ? pvs.map((p) => `<article class="card bk"><div class="bk-top"><strong>${esc(p.name)}</strong><span class="badge s-${esc(p.status)}">${esc(p.status)}</span></div><div class="meta"><span>${esc(p.category_name)}</span><span>${esc(p.city)}</span><span>${Number(p.experience)} yrs</span><span>${esc(p.email)}</span><span>${esc(p.mobile)}</span></div><p style="margin:0">${esc(p.bio)}</p>${[p.profile_photo, ...(p.work_photos || [])].filter(Boolean).length && p.status === "approved" ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${[p.profile_photo, ...(p.work_photos || [])].filter(Boolean).map((id) => `<div><img src="${photoUrl(id)}" alt="Photo of ${esc(p.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover;display:block"><button class="btn danger sm" style="margin-top:3px;width:100%" data-adph="${id}">${T("Remove")}</button></div>`).join("")}</div>` : ""}<p style="margin:8px 0 0"><strong>Membership:</strong> ${p.membership_active ? `Active ${esc(p.membership_plan)} till ${esc(p.membership_expires)}` : p.membership_expires ? `Expired on ${esc(p.membership_expires)}` : "None"}</p>${p.status === "approved" ? `<div class="actions"><label class="sr" for="mm${p.id}" style="position:absolute;left:-999px">Payment method</label><select id="mm${p.id}" style="width:90px"><option>${T("Cash")}</option><option>UPI</option><option>Other</option></select><label class="sr" for="ma${p.id}" style="position:absolute;left:-999px">Custom amount</label><input id="ma${p.id}" type="number" min="0" step="1" placeholder="Custom ₹ (optional)" style="width:130px">${fees.monthly ? `<button class="btn gold sm" data-mem="monthly" data-id="${p.id}">Activate monthly</button>` : ""}${fees.annual ? `<button class="btn gold sm" data-mem="annual" data-id="${p.id}">Activate annual</button>` : ""}</div>` : ""}<div class="actions"><label class="sr" for="pc${p.id}" style="position:absolute;left:-999px">Commission percent</label><input id="pc${p.id}" type="number" min="0" max="100" step="0.1" value="${p.commission_override ?? ""}" placeholder="Default ${comm.percent}%" style="width:120px"><button class="btn alt sm" data-comm="${p.id}">Save commission %</button></div><div class="actions"><button class="btn alt sm" data-reset="${p.id}">Password reset code</button>${p.status !== "approved" ? `<button class="btn sm" data-pv="approved" data-id="${p.id}">Approve</button>` : ""}${p.status !== "rejected" ? `<button class="btn alt sm" data-pv="rejected" data-id="${p.id}">Reject</button>` : ""}<button class="btn danger sm" data-provider-delete="${p.id}">Delete provider</button></div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No provider applications</h3><p>Applications from the provider registration page will land here.</p></div>`);
+  const providerIdentityView = (p) => {
+    if (!p.application_status) return "";
+    const d = p.identity_document, labels = { draft: "Draft — awaiting private ID upload", submitted: "Submitted for owner review", needs_resubmission: "Replacement ID requested", approved: "Provider application approved", rejected: "Provider application rejected" };
+    const docLabels = { pending_review: "Awaiting manual owner review", verified: "Reviewed by Sajilo owner (not a government check)", needs_resubmission: "Replacement requested", rejected: "Not accepted" };
+    const actions = d ? `<div class="actions"><button class="btn alt sm" data-doc-view="${p.id}">Open private ID</button>${d.status === "pending_review" ? `<button class="btn sm" data-doc-review="verified" data-id="${p.id}">Mark reviewed</button><button class="btn alt sm" data-doc-review="needs_resubmission" data-id="${p.id}">Request replacement</button><button class="btn danger sm" data-doc-review="rejected" data-id="${p.id}">Reject application</button>` : ["needs_resubmission", "verified"].includes(d.status) && p.application_status === "submitted" ? `<button class="btn alt sm" data-doc-review="needs_resubmission" data-id="${p.id}">Request replacement</button><button class="btn danger sm" data-doc-review="rejected" data-id="${p.id}">Reject application</button>` : d.status === "needs_resubmission" ? `<button class="btn danger sm" data-doc-review="rejected" data-id="${p.id}">Reject application</button>` : ""}</div>` : "";
+    return `<section class="note" style="margin-top:12px"><strong>Provider ID review:</strong> ${esc(labels[p.application_status] || p.application_status)}<br>
+      ${d ? `${T("Document")}: ${d.document_type === "masked_aadhaar" ? "Masked Aadhaar" : "Other government ID"} · ${esc(docLabels[d.status] || d.status)} · ${Math.ceil(Number(d.size_bytes || 0) / 1024)} KB${d.delete_after ? `<br>Scheduled deletion: ${esc(new Date(Number(d.delete_after) * 1000).toLocaleDateString())}` : ""}${d.review_reason ? `<br>Review note: ${esc(d.review_reason)}` : ""}` : "No document metadata available."}
+      ${p.application_review_reason && !(d && d.review_reason) ? `<br>Owner note: ${esc(p.application_review_reason)}` : ""}
+      <br><small>Manual evidence review only; not Aadhaar/UIDAI authentication or a police/background check. Private access is restricted to the owner and logged.</small>${actions}</section>`;
+  };
+  const provView = () => feeForm() + (pvs.length ? pvs.map((p) => `<article class="card bk"><div class="bk-top"><strong>${esc(p.name)}</strong><span class="badge s-${esc(p.status)}">${esc(p.status)}</span></div><div class="meta"><span>${esc(p.category_name)}</span><span>${esc(p.city)}</span><span>${Number(p.experience)} yrs</span><span>${esc(p.email)}</span><span>${esc(p.mobile)}</span></div><p style="margin:0">${esc(p.bio)}</p>${providerIdentityView(p)}${[p.profile_photo, ...(p.work_photos || [])].filter(Boolean).length && p.status === "approved" ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">${[p.profile_photo, ...(p.work_photos || [])].filter(Boolean).map((id) => `<div><img src="${photoUrl(id)}" alt="Photo of ${esc(p.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover;display:block"><button class="btn danger sm" style="margin-top:3px;width:100%" data-adph="${id}">${T("Remove")}</button></div>`).join("")}</div>` : ""}<p style="margin:8px 0 0"><strong>Membership:</strong> ${p.membership_active ? `Active ${esc(p.membership_plan)} till ${esc(p.membership_expires)}` : p.membership_expires ? `Expired on ${esc(p.membership_expires)}` : "None"}</p>${p.status === "approved" ? `<div class="actions"><label class="sr" for="mm${p.id}" style="position:absolute;left:-999px">Payment method</label><select id="mm${p.id}" style="width:90px"><option>${T("Cash")}</option><option>UPI</option><option>Other</option></select><label class="sr" for="ma${p.id}" style="position:absolute;left:-999px">Custom amount</label><input id="ma${p.id}" type="number" min="0" step="1" placeholder="Custom ₹ (optional)" style="width:130px">${fees.monthly ? `<button class="btn gold sm" data-mem="monthly" data-id="${p.id}">Activate monthly</button>` : ""}${fees.annual ? `<button class="btn gold sm" data-mem="annual" data-id="${p.id}">Activate annual</button>` : ""}</div>` : ""}<div class="actions"><label class="sr" for="pc${p.id}" style="position:absolute;left:-999px">Commission percent</label><input id="pc${p.id}" type="number" min="0" max="100" step="0.1" value="${p.commission_override ?? ""}" placeholder="Default ${comm.percent}%" style="width:120px"><button class="btn alt sm" data-comm="${p.id}">Save commission %</button></div><div class="actions"><button class="btn alt sm" data-reset="${p.id}">Password reset code</button>${p.status !== "approved" ? `<button class="btn sm" data-pv="approved" data-id="${p.id}" ${p.application_status && (p.application_status !== "submitted" || p.identity_document?.status !== "verified") ? `disabled title="Review the applicant's ID document first."` : ""}>Approve</button>` : ""}${p.status !== "rejected" && (!p.application_status || p.application_status === "approved") ? `<button class="btn alt sm" data-pv="rejected" data-id="${p.id}">Reject</button>` : ""}<button class="btn danger sm" data-provider-delete="${p.id}">Delete provider</button></div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No provider applications</h3><p>Applications from the provider registration page will land here.</p></div>`);
   const catForm = (c = {}) => `<form class="card" data-cf="${c.id || ""}"><h3>${c.id ? "Edit " + esc(c.name) : "Add category"}</h3><div class="field"><label>${T("Name")}<input name="name" value="${esc(c.name || "")}" required></label></div><div class="field"><label>Description<textarea name="description" rows="2" required>${esc(c.description || "")}</textarea></label></div><div class="row2"><div class="field"><label>Icon<select name="icon">${icons.map((i) => `<option ${i === c.icon ? "selected" : ""}>${i}</option>`).join("")}</select></label></div><div class="field"><label>Base price (INR ₹)<input name="base_price" type="number" min="0" step="0.01" value="${c.base_price ?? ""}" required></label></div></div><div class="actions"><button class="btn sm">${c.id ? "Save changes" : "Add category"}</button>${c.id ? `<button type="button" class="btn alt sm" data-cancel>${T("Cancel")}</button>` : ""}</div></form>`;
   const custForm = () => `<form class="card" id="customerForm"><h3>Add customer</h3><p class="muted">A one-time password-reset code will appear after creation. Share it privately so the customer can set a password.</p><div class="row2"><div class="field"><label for="new-customer-name">${T("Full name")}</label><input id="new-customer-name" name="name" minlength="2" maxlength="100" autocomplete="name" required></div><div class="field"><label for="new-customer-mobile">${T("Mobile number")}</label><input id="new-customer-mobile" name="mobile" type="tel" autocomplete="tel" placeholder="98XXXXXXXX" required></div></div><div class="field"><label for="new-customer-email">${T("Email (optional)")}</label><input id="new-customer-email" name="email" type="email" maxlength="254" autocomplete="email"></div><button class="btn sm" type="submit">Add customer</button></form>${newCustomerReset ? `<div class="note" role="status"><strong>${esc(newCustomerReset.name)} ka account ban gaya.</strong><br>One-time reset code: <strong style="font-size:1.4rem;letter-spacing:.2em">${esc(newCustomerReset.code)}</strong><br><small>${newCustomerReset.expires} minutes mein expire hoga. Customer ko privately share karein.</small><div class="actions"><button class="btn alt sm" type="button" data-dismiss-customer-code>Hide code</button></div></div>` : ""}`;
   const custView = () => custForm() + (cus.length ? cus.map((c) => `<article class="card bk"><div class="bk-top"><strong>${esc(c.name)}</strong><span class="badge">${Number(c.booking_count)} booking(s)</span></div><div class="meta">${c.email ? `<span>${esc(c.email)}</span>` : ""}<span>${esc(c.mobile)}</span>${c.last_phone ? `<span>Booking phone: ${esc(c.last_phone)}</span>` : ""}${c.last_address ? `<span>${esc(c.last_address)}</span>` : ""}<span>Joined ${esc((c.created_at || "").slice(0, 10))}</span></div><div class="actions"><button class="btn alt sm" data-reset="${c.id}">Password reset code</button><button class="btn danger sm" data-customer-delete="${c.id}">Delete and anonymize</button></div></article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="users-round"></i></div><h3>No customers yet</h3><p>Customer sign-ups will appear here with their contact details.</p></div>`);
@@ -783,12 +887,40 @@ async function owner() {
     bindCodes = () => app.querySelectorAll("[data-code]").forEach((b) => b.onclick = () => act(() => api("/owner/bookings/" + b.dataset.code + "/completion-code", { method: "POST" }), "Completion code issued. Tell it to the customer."));
     if (tab === "bookings" && bks.length) { fillRows(); $("#oq").oninput = (e) => { owner.q = e.target.value; fillRows(); }; $("#os").onchange = (e) => { owner.s = e.target.value; fillRows(); }; $("#od1").onchange = (e) => { owner.d1 = e.target.value; fillRows(); }; $("#od2").onchange = (e) => { owner.d2 = e.target.value; fillRows(); }; }
     app.querySelectorAll("[data-pv]").forEach((b) => b.onclick = () => act(() => api("/owner/providers/" + b.dataset.id, { method: "PATCH", body: { status: b.dataset.pv } }), "Provider " + b.dataset.pv + "."));
+     app.querySelectorAll("[data-doc-view]").forEach((b) => b.onclick = () => {
+       const link = document.createElement("a");
+       link.href = API + "/owner/providers/" + encodeURIComponent(b.dataset.docView) + "/identity-document";
+       link.target = "_blank"; link.rel = "noopener"; document.body.appendChild(link); link.click(); link.remove();
+     });
+     app.querySelectorAll("[data-doc-review]").forEach((b) => b.onclick = () => {
+       const id = b.dataset.id, decision = b.dataset.docReview;
+       const titles = { verified: "Mark document reviewed", needs_resubmission: "Request a replacement ID", rejected: "Reject provider application" };
+       const dialog = document.createElement("dialog");
+       dialog.setAttribute("aria-labelledby", "provider-review-title");
+       dialog.innerHTML = `<form id="provider-review-form"><h2 id="provider-review-title">${titles[decision]}</h2><p class="muted">This is a manual Sajilo review, not government or background verification. Do not enter full ID numbers in the review note.</p><div class="field"><label for="provider-review-reason">Review reason</label><textarea id="provider-review-reason" minlength="5" maxlength="500" required></textarea></div><div class="actions"><button class="btn" type="submit">Save decision</button><button class="btn alt" type="button" data-review-cancel>${T("Cancel")}</button></div><div id="provider-review-error" role="alert"></div></form>`;
+       document.body.appendChild(dialog);
+       dialog.addEventListener("close", () => dialog.remove(), { once: true });
+       dialog.querySelector("[data-review-cancel]").onclick = () => dialog.close();
+       dialog.querySelector("#provider-review-form").onsubmit = async (event) => {
+         event.preventDefault(); if (busy) return;
+         const form = event.currentTarget, submit = event.submitter, reason = $("#provider-review-reason", dialog).value.trim();
+         if (reason.length < 5) return toast("Enter a short review reason.");
+         busy = true; submit.disabled = true;
+         try {
+           const result = await api("/owner/providers/" + id + "/identity-review", { method: "POST", body: { decision, reason } });
+           dialog.close(); await fetchAll(); dirty = false; draw(); toast(result.message);
+         } catch (error) {
+           $("#provider-review-error", dialog).innerHTML = errBox(error.message); icons_();
+         } finally { busy = false; if (submit.isConnected) submit.disabled = false; }
+       };
+       dialog.showModal(); $("#provider-review-reason", dialog).focus();
+     });
     app.querySelectorAll("[data-provider-delete]").forEach((b) => b.onclick = () => {
       const provider = pvs.find((p) => String(p.id) === b.dataset.providerDelete);
       if (!provider) return;
       const dl = document.createElement("dialog");
       dl.setAttribute("aria-labelledby", "delete-provider-title");
-      dl.innerHTML = `<h3 id="delete-provider-title">Delete ${esc(provider.name)}?</h3><p class="muted">This permanently removes the provider's login, profile, photos, and membership records. Existing bookings and the provider name in their history will be kept. Deletion is blocked while Approved or Accepted jobs are assigned; reassign or cancel those first.</p><div class="actions"><button class="btn danger" value="y">Delete provider</button><button class="btn alt" value="n">${T("Cancel")}</button></div>`;
+       dl.innerHTML = `<h3 id="delete-provider-title">Delete ${esc(provider.name)}?</h3><p class="muted">This permanently removes the provider's login, profile, photos, membership, application and ID document records. Any private ID file is queued for deletion; limited pseudonymous access-log entries may remain. Existing bookings and the provider name in their history will be kept. Deletion is blocked while Approved or Accepted jobs are assigned; reassign or cancel those first.</p><div class="actions"><button class="btn danger" value="y">Delete provider</button><button class="btn alt" value="n">${T("Cancel")}</button></div>`;
       document.body.appendChild(dl); dl.showModal();
       dl.querySelectorAll("button").forEach((button) => button.onclick = () => {
         const shouldDelete = button.value === "y"; dl.close(); dl.remove();
@@ -825,7 +957,7 @@ async function owner() {
 
 const SJ = window.SajiloSchedule({ S, API, $, app, esc, fmt, api, toast, icons_, show, go, errBox });
 const C = window.SajiloCustomer({
-  payBreakdown: (d) => R.breakdown(d), schedule: SJ, S, API, WA, $, app, esc, inr, fmt, priceLabel, catIco, api, toast, icons_, show, go, ensureRef, errBox, shrinkImg, waLink, reviewView,
+  payBreakdown: (d) => R.breakdown(d), schedule: SJ, S, API, WA, $, app, esc, inr, fmt, priceLabel, catIco, api, toast, icons_, show, go, ensureRef, errBox, shrinkImg, waLink, reviewView, refreshDashboard: () => dashboard(),
   isBusy: () => busy, setBusy: (v) => { busy = v; },
 });
 const R = window.SajiloReferrals({
