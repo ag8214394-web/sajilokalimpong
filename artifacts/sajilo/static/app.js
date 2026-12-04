@@ -55,7 +55,7 @@ async function api(path, opts = {}, csrfRetried = false) {
       forceLogin();
       throw new Error("Your login expired. Please sign in again.");
     }
-    throw new Error(j.error || "Something went wrong (" + r.status + ").");
+    throw new Error(j.error || j.message || "Something went wrong (" + r.status + ").");
   }
   return j;
 }
