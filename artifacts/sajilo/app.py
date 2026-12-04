@@ -87,7 +87,10 @@ def create_app():
         return render_template("privacy_policy.html")
 
     @app.get("/")
+    @app.get("/home")
     @app.get("/services")
+    @app.get("/contact")
+    @app.get("/cancellation-refunds")
     @app.get("/book")
     @app.get("/login")
     @app.get("/signup")
@@ -104,6 +107,7 @@ def create_app():
             "/login", "/signup", "/provider/login", "/provider/register",
             "/forgot-password", "/provider/forgot-password",
             "/owner-admin", "/owner-admin/recover",
+            "/contact", "/cancellation-refunds",
         }
         if g.user and request.path == "/":
             destination = "/owner-admin" if g.user["role"] == "admin" else (

@@ -11,6 +11,7 @@ const catIco = (c) => c && c.image_version != null ? `<img class="cat-img" src="
 const PH = "+91 3552-355627", TEL = "tel:+913552355627";
 const LOCATION = "Kalimpong, West Bengal, India";
 const inr = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(n || 0));
+const priceLabel = (c) => Number(c && c.base_price) > 0 ? "From " + inr(c.base_price) : "Request a quote";
 const fmt = (d) => new Date(d).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 let refresher = null, maps = [], busy = false, authRedirecting = false;
 
@@ -159,10 +160,10 @@ function renderNav() {
   const u = S.user, p = location.pathname;
   const a = (h, t, c = "") => `<a href="${h}" data-link class="${c} ${p === h ? "on" : ""}">${t}</a>`;
   let h = "";
-  if (!u) h = a("/login", "Log in") + a("/signup", "Sign up", "cta") + a("/provider/login", "For providers") + a("/owner-admin", "Admin");
+  if (!u) h = a("/login", "Log in") + a("/signup", "Sign up", "cta") + a("/provider/login", "For providers") + a("/contact", "Contact us") + a("/cancellation-refunds", "Cancellation &amp; refunds");
   else {
-    if (u.role === "customer") h = a("/services", "Services") + a("/book", "Book a job") + `<a href="/#support" data-link>Help</a>` + a("/dashboard", "My bookings");
-    if (u.role === "provider") h = a("/services", "Services") + a("/provider/dashboard", "Provider desk");
+    if (u.role === "customer") h = a("/home", "Home") + a("/services", "Services") + a("/book", "Book a job") + a("/dashboard", "My bookings") + a("/contact", "Contact us");
+    if (u.role === "provider") h = a("/services", "Services") + a("/provider/dashboard", "Provider desk") + a("/contact", "Contact us");
     if (u.role === "admin") h = a("/owner-admin", "Manage");
     h += `<button id="logout">Log out</button>`;
   }
@@ -211,11 +212,11 @@ const cityList = () => `<datalist id="cities">${[...new Set([LOCATION, ...S.loca
 
 /* guard + routing */
 const routes = {
-  "/": home, "/services": services, "/book": book, "/login": () => authPage("customer", "login"), "/signup": () => authPage("customer", "signup"),
+  "/": home, "/home": home, "/contact": contactPage, "/cancellation-refunds": policyPage, "/services": services, "/book": book, "/login": () => authPage("customer", "login"), "/signup": () => authPage("customer", "signup"),
   "/dashboard": dashboard, "/provider/login": () => authPage("provider", "login"), "/provider/register": async () => { await ensureApplicationCategories(); authPage("provider", "signup"); },
   "/provider/dashboard": providerDash, "/owner-admin": owner, "/forgot-password": () => resetPage("customer"), "/provider/forgot-password": () => resetPage("provider"), "/owner-admin/recover": recoverPage,
 };
-const PUBLIC_AUTH_PAGES = new Set(["/login", "/signup", "/provider/login", "/provider/register", "/forgot-password", "/provider/forgot-password", "/owner-admin", "/owner-admin/recover"]);
+const PUBLIC_AUTH_PAGES = new Set(["/login", "/signup", "/provider/login", "/provider/register", "/forgot-password", "/provider/forgot-password", "/owner-admin", "/owner-admin/recover", "/contact", "/cancellation-refunds"]);
 function dashboardPath(user = S.user) {
   return user?.role === "admin" ? "/owner-admin" : user?.role === "provider" ? "/provider/dashboard" : "/dashboard";
 }
@@ -235,7 +236,7 @@ async function route() {
   }
   skeleton();
   const f = routes[p];
-  const pageNames = {"/":"Trusted local help in Kalimpong", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal"};
+  const pageNames = {"/":"Trusted local help in Kalimpong", "/home":"Local help in Kalimpong", "/contact":"Contact us", "/cancellation-refunds":"Cancellation and refunds", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal"};
   document.title = (pageNames[p] || "Page not found") + " — Sajilo";
   if (!f) return show(`<div class="wrap section"><div class="empty"><div class="ico"><i data-lucide="map-pin-off"></i></div><h2>Wrong turn</h2><p>This page does not exist.</p><a class="btn" href="/" data-link>Back home</a></div></div>`);
   try { await f(); } catch (e) { if (!authRedirecting) retry(e.message, route); }
@@ -244,61 +245,92 @@ async function route() {
 }
 
 /* HOME */
+const FAQ = [
+  ["How do I book a service?", "Pick a service, choose a date and time, add your address and drop a pin on the map. You can name a preferred provider or let Sajilo match one for you."],
+  ["How do bookings get approved?", "The Sajilo owner reviews each request and approves it with a provider who has been approved for that service. Follow the status on My bookings: Pending, Approved, Accepted, Completed or Cancelled."],
+  ["What does Owner-approved mean?", "A provider applied on Sajilo and the Sajilo owner reviewed the details they submitted and approved them for one trade. It is not a police, background or identity verification, and it is not a guarantee of workmanship."],
+  ["How is the price decided?", "Each service shows an indicative starting price in rupees. Some show Request a quote because the price depends on the job. The final price is set on your booking before any online payment, so agree it before work starts."],
+  ["Where do ratings come from?", "Only customers whose booking was marked Completed can rate it. Providers without any such ratings show No reviews yet. Sajilo does not add or edit reviews."],
+  ["Can I cancel a booking?", "Yes. From My bookings you can cancel while it is Pending, Approved or Accepted. Completed or already cancelled bookings cannot be cancelled. Cancelling does not automatically issue a refund."],
+  ["What about refunds?", "Refund amounts, fees and timelines are not published. Before paying, and after any cancellation, message the Sajilo team on WhatsApp with your booking reference and payment ID so they can tell you whether a refund applies, how much and when."],
+  ["Who can see my details?", "Your name, phone, address and pin are visible to the Sajilo owner and the approved provider assigned to your booking."],
+];
+const faqHtml = () => `<div class="faq">${FAQ.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}</div>`;
+const howItWorks = () => `<section class="section wrap" id="how" aria-labelledby="how-h"><p class="eyebrow" style="color:var(--red)">Guide</p><h2 id="how-h">How Sajilo works</h2><ol class="steps"><li><h3>Pick a service</h3><p class="muted">Search by trade or name, or tap a category to open the booking form for it.</p></li><li><h3>Drop your pin</h3><p class="muted">Add your address, time and an exact map pin so the provider can find your door.</p></li><li><h3>Owner approves a match</h3><p class="muted">The Sajilo owner assigns an owner-approved provider for that trade.</p></li><li><h3>Work, then confirm</h3><p class="muted">Share your completion code only once the job is done. Then rate the work.</p></li></ol></section>`;
+const trustRow = () => `<ul class="trust-row" aria-label="What you can rely on"><li><i data-lucide="badge-check"></i><span><strong>Owner-approved providers</strong> Reviewed by the Sajilo owner before listing</span></li><li><i data-lucide="star"></i><span><strong>Real reviews only</strong> From completed bookings, never added by us</span></li><li><i data-lucide="activity"></i><span><strong>Track every booking</strong> Status from request to completion</span></li><li><i data-lucide="message-circle"></i><span><strong>Local support</strong> Phone and WhatsApp with a person in Kalimpong</span></li></ul>`;
 function support() {
-  const faq = [
-    ["How do bookings get approved?", "You request a service and drop a pin at your location. The Sajilo owner reviews it and approves it with a provider who has been approved for that service. You can follow the status on My bookings: Pending, Approved, Accepted, Completed or Cancelled."],
-    ["What does a provider approval mean?", "Providers apply on Sajilo and appear in the directory only after the owner approves their application. Approval is a review by the Sajilo owner of the details submitted."],
-    ["How is the price decided?", "Each service shows an indicative starting price in rupees. The final price is confirmed by your provider. Please agree it with them before work starts."],
-    ["Who can see my details?", "Your name, phone, address and pin location are visible to the Sajilo owner and to the approved provider assigned to your booking."],
-    ["What if I need to change or cancel a booking?", "Call the Sajilo help line and mention your booking reference."]
-  ];
-  return `<section class="section wrap" id="support" tabindex="-1"><div class="support-grid"><div><p class="eyebrow" style="color:var(--red)">Help and support</p><h2>Talk to a person in Kalimpong</h2><p class="muted">Questions about a booking, a provider application or pricing? Call the Sajilo help line for Kalimpong, West Bengal.</p>
+  return `${howItWorks()}<section class="section wrap" id="support" tabindex="-1"><div class="support-grid"><div><p class="eyebrow" style="color:var(--red)">Questions</p><h2>Frequently asked</h2><p class="muted">Still unsure? Talk to the Sajilo team in Kalimpong.</p>
   <a class="call-card" href="${TEL}"><span class="ico"><i data-lucide="phone-call"></i></span><span><small>Sajilo help line</small><strong>${PH}</strong></span></a>
-  <ul class="trust"><li><i data-lucide="badge-check"></i> Providers are listed only after owner approval</li><li><i data-lucide="activity"></i> Track booking status in your account</li><li><i data-lucide="indian-rupee"></i> Indicative starting prices in rupees</li><li><i data-lucide="shield"></i> Your details are shared only with the owner and your assigned provider</li></ul></div>
-  <div class="faq">${faq.map(([q, a]) => `<details><summary>${q}</summary><p>${a}</p></details>`).join("")}</div></div></section>`;
+  <div class="actions"><a class="btn alt sm" href="/contact" data-link><i data-lucide="life-buoy"></i> Contact us</a><a class="btn alt sm" href="/cancellation-refunds" data-link><i data-lucide="file-text"></i> Cancellation &amp; refunds</a></div></div>${faqHtml()}</div></section>`;
 }
-
 function catCard(c) {
-  return `<a class="card reveal" href="/services?category_id=${c.id}" data-link><div class="ico">${catIco(c)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="price">From ${inr(c.base_price)}</span></a>`;
+  return `<a class="card cat-card reveal" href="/book?category_id=${c.id}" data-link data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}"><div class="ico">${catIco(c)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="price">${priceLabel(c)}</span><span class="cat-go">Book this <i data-lucide="arrow-right"></i></span></a>`;
 }
-function home() {
-  const cats = S.categories.length ? S.categories.map(catCard).join("") : `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="layout-grid"></i></div><h3>Services are being set up</h3><p>Categories will appear here shortly.</p></div>`;
+const searchForm = (id, q = "", city = LOCATION) => `<form class="search big" id="${id}" role="search" aria-label="Search services"><label class="sr-only" for="${id}q">Service or provider name</label><span class="s-ico"><i data-lucide="search"></i></span><input id="${id}q" type="search" value="${esc(q)}" placeholder="Plumber, electrician, a name..." autocomplete="off"><label class="sr-only" for="${id}c">Location</label><span class="s-ico"><i data-lucide="map-pin"></i></span><input id="${id}c" list="cities" value="${esc(city)}" autocomplete="off">${cityList()}<button class="btn" type="submit">Search</button></form>`;
+const bindSearch = (id) => { $("#" + id).onsubmit = (e) => { e.preventDefault(); const p = new URLSearchParams(); const q = $("#" + id + "q").value.trim(), c = $("#" + id + "c").value.trim(); if (q) p.set("q", q); if (c) p.set("city", c); go("/services" + (p.toString() ? "?" + p : "")); }; };
+const catGrid = () => S.categories.length ? S.categories.map(catCard).join("") : `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="layout-grid"></i></div><h3>Services are being set up</h3><p>Categories will appear here once the owner adds them. Call the help line meanwhile.</p></div>`;
+async function home() {
+  await ensureRef();
   show(`<section class="hero"><div class="wrap"><p class="eyebrow">Local help in ${LOCATION}</p><h1>The right hands,<br><em>one lane away.</em></h1>
-  <p class="lead">Book plumbers, electricians, painters and cleaners from your own city. Only providers approved by the Sajilo owner are listed. Track every booking from request to completion.</p>
-  <form class="search" id="hs" role="search"><label class="sr" for="hc" style="position:absolute;left:-999px">Location</label><input id="hc" list="cities" value="${LOCATION}" placeholder="${LOCATION}" autocomplete="off">${cityList()}<button class="btn" type="submit"><i data-lucide="search"></i> Find help</button></form></div></section>
-  <section class="section wrap"><h2>What do you need done?</h2><p class="muted">Starting prices are indicative. Your provider confirms the final price.</p><div class="grid">${cats}</div></section>
-  <section class="section wrap"><h2>How Sajilo works</h2><ol class="steps"><li><h3>Pick a service</h3><p class="muted">Choose a category and drop a pin on your doorstep.</p></li><li><h3>We approve a match</h3><p class="muted">Our team confirms an approved provider for your area.</p></li><li><h3>Provider arrives</h3><p class="muted">They accept, navigate to your pin, and complete the job.</p></li></ol></section>
-  ${support()}<section class="section wrap"><div class="band"><div><h2>Skilled with your hands?</h2><p style="margin:0;color:#e9dcc3">Apply as a provider and get jobs from households nearby.</p></div><a class="btn gold" href="/provider/register" data-link>Apply to join</a></div></section>`);
-  $("#hs").onsubmit = (e) => { e.preventDefault(); const c = $("#hc").value.trim(); go("/services" + (c ? "?city=" + encodeURIComponent(c) : "")); };
+  <p class="lead">Plumbers, electricians, painters and cleaners from your own town, each approved by the Sajilo owner. Track every booking from request to completion.</p>
+  ${searchForm("hs")}</div></section>
+  <section class="wrap trust-wrap">${trustRow()}</section>
+  <section class="section wrap"><h2>What do you need done?</h2><p class="muted">Tap a service to start booking. Starting prices are indicative; the final price is set on your booking.</p><div class="grid">${catGrid()}</div></section>
+  ${support()}<section class="section wrap"><div class="band"><div><h2>Need to change plans?</h2><p style="margin:0;color:#e9dcc3">Read what cancellation does today, and how refunds are handled.</p></div><a class="btn gold" href="/cancellation-refunds" data-link>Cancellation &amp; refunds</a></div></section>`);
+  bindSearch("hs");
+}
+const waLink = (t) => WA + "?text=" + encodeURIComponent(t);
+function contactPage() {
+  show(`<div class="wrap page-head"><p class="eyebrow" style="color:var(--red)">Support</p><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Contact the Sajilo team</h1><p class="muted lead-sm">Real people in Kalimpong, West Bengal. Messages and calls are answered by the team as they are able; this is not an automated or round-the-clock service.</p></div>
+  <div class="wrap contact-grid">
+  <a class="contact-card wa" href="${waLink("Hello Sajilo, I need help. Booking reference (if any): ")}" target="_blank" rel="noopener noreferrer"><span class="ico"><i data-lucide="message-circle"></i></span><span><small>WhatsApp the team directly</small><strong>+91 96412 72924</strong><em>Opens WhatsApp. Not an in-app chat.</em></span></a>
+  <a class="contact-card" href="${TEL}"><span class="ico"><i data-lucide="phone-call"></i></span><span><small>Help line</small><strong>${PH}</strong><em>Tap to call.</em></span></a>
+  <section class="card"><h2 style="font-size:1.4rem">Make it quick to help you</h2><ul class="checklist"><li><i data-lucide="hash"></i> Your booking reference from My bookings</li><li><i data-lucide="credit-card"></i> Razorpay payment ID, for any payment or refund question</li><li><i data-lucide="phone"></i> The mobile number on your account</li><li><i data-lucide="map-pin"></i> Your area in Kalimpong</li></ul><p class="muted" style="margin:0">Never share your password with anyone. Share your completion code only with your assigned provider after the job is finished.</p></section>
+  <section class="card"><h2 style="font-size:1.4rem">What support can do</h2><p>Explain a booking status, help with a cancellation, check a payment, or pass a concern to the owner. Support is assistance, not a warranty or guarantee on the work.</p><a class="btn alt sm" href="/cancellation-refunds" data-link>Cancellation &amp; refunds</a></section></div>`);
+}
+function policyPage() {
+  show(`<div class="wrap page-head"><p class="eyebrow" style="color:var(--red)">Policy</p><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Cancellation &amp; refunds</h1><p class="muted lead-sm">What Sajilo does today, and what is not yet specified. Read this before paying.</p></div>
+  <div class="wrap policy">
+  <section class="card pol ok"><span class="tag"><i data-lucide="circle-check"></i> Current behaviour</span><h2>Cancelling a booking</h2><ul><li>Customers can cancel from <strong>My bookings</strong> while a booking is <strong>Pending</strong>, <strong>Approved</strong> or <strong>Accepted</strong>.</li><li><strong>Completed</strong> and already <strong>Cancelled</strong> bookings cannot be cancelled.</li><li>An assigned provider or the Sajilo owner may also cancel a booking; it then shows as Cancelled in your list.</li><li><strong>Cancelling does not automatically issue a refund.</strong></li></ul></section>
+  <section class="card pol warn"><span class="tag"><i data-lucide="circle-help"></i> Confirm with support</span><h2>Refunds, fees and guarantees</h2><ul><li>Refund amounts, cancellation fees and refund timelines have not yet been published. Confirm the terms with Sajilo before paying.</li><li>Workmanship guarantee or warranty terms have not been published. Do not assume a guarantee; ask the team before booking.</li><li>Provider approval is a review by the owner, not a background or identity check.</li><li>Help from support is assistance, not a warranty.</li></ul></section>
+  <section class="card pol"><span class="tag"><i data-lucide="message-circle"></i> What to do</span><h2>Before you pay, or after cancelling</h2><p>Message the Sajilo team on WhatsApp with your <strong>booking reference</strong> and, if you have paid, your <strong>Razorpay payment ID</strong>. The team will tell you whether a refund applies, the amount and the timing for your case.</p><div class="actions"><a class="btn" href="${waLink("Hello Sajilo, refund / cancellation question. Booking reference: , Payment ID: ")}" target="_blank" rel="noopener noreferrer"><i data-lucide="message-circle"></i> WhatsApp +91 96412 72924</a><a class="btn alt" href="/contact" data-link>All contact options</a></div></section></div>`);
 }
 
 /* SERVICES */
 async function services() {
   await ensureRef();
   const q = new URLSearchParams(location.search);
-  show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Services &amp; providers</h1><p class="muted">Search approved local professionals.</p>
-  <form class="filters" id="f" role="search"><div><label for="q">Search</label><input id="q" type="search" value="${esc(q.get("q") || "")}" placeholder="Name or skill"></div>
+  show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Services &amp; providers</h1><p class="muted">Search owner-approved local tradespeople by service, name or location. Tap a service to book it.</p>
+  <form class="filters" id="f" role="search"><div><label for="q">Search</label><input id="q" type="search" value="${esc(q.get("q") || "")}" placeholder="Service or provider name"></div>
   <div><label for="city">Location</label><input id="city" list="cities" value="${esc(q.get("city") || "")}" placeholder="${LOCATION}">${cityList()}</div>
   <div><label for="cat">Service</label><select id="cat">${catOpts(q.get("category_id"))}</select></div></form>
-  <div class="grid" id="cats">${S.categories.map(catCard).join("")}</div></div>
-  <div class="wrap section"><h2>Approved providers</h2><div id="plist" class="grid"></div></div>${support()}`);
-  let t;
+  <div class="grid" id="cats">${catGrid()}</div><p class="muted" id="catsEmpty" hidden role="status">No service names match this search. Providers matching it are listed below.</p></div>
+  <div class="wrap section"><h2>Owner-approved providers</h2><p class="muted" id="pcount" role="status"></p><div id="plist" class="grid"></div></div>${support()}`);
+  let t, seq = 0;
+  const filterCats = () => {
+    const term = $("#q").value.trim().toLowerCase(), cat = $("#cat").value; let n = 0;
+    app.querySelectorAll("#cats .cat-card").forEach((el) => { const vis = (!cat || el.dataset.cat === cat) && (!term || el.dataset.name.includes(term)); el.hidden = !vis; if (vis) n++; });
+    const e = $("#catsEmpty"); if (e) e.hidden = n > 0 || !S.categories.length;
+  };
   const load = async () => {
+    const my = ++seq; filterCats();
     const p = new URLSearchParams(); const v = (id) => $(id).value.trim();
     if (v("#q")) p.set("q", v("#q")); if (v("#city")) p.set("city", v("#city")); if (v("#cat")) p.set("category_id", v("#cat"));
     history.replaceState({}, "", "/services" + (p.toString() ? "?" + p : ""));
     const box = $("#plist"); box.innerHTML = `<div class="skel"></div>`;
     try {
       const list = await api("/providers?" + p);
+      if (my !== seq || !box.isConnected) return;
+      $("#pcount").textContent = list.length ? list.length + " provider" + (list.length > 1 ? "s" : "") + " found" : "";
       if (!list.length) {
         const filtered = p.toString();
         box.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="${filtered ? "search-x" : "users-round"}"></i></div><h3>${filtered ? "No providers match yet" : "No providers listed yet"}</h3><p>${filtered ? "Try another city or service, or clear the filters." : "We only list real, owner-approved tradespeople. The first approvals will appear here soon. You can still place a booking and our team will find you a match."}</p><div class="actions" style="justify-content:center"><a class="btn" href="/book" data-link>Book a job</a><a class="btn alt" href="/provider/register" data-link>Join as provider</a></div></div>`;
-      } else box.innerHTML = list.map((x) => `<article class="card">${x.profile_photo ? `<img src="${photoUrl(x.profile_photo)}" alt="${esc(x.name)}" width="72" height="72" loading="lazy" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : `<div class="ico">${catIco(S.categories.find((c) => c.id === x.category_id))}</div>`}<h3>${esc(x.name)}${x.membership_active ? ` <span class="badge s-Completed" style="font-size:.7rem">Member</span>` : ""}</h3><p class="muted">${esc(x.category_name)} &middot; ${esc(x.city)}<br>${Number(x.experience)} yrs experience<br>${x.rating_count ? `<strong aria-label="Rated ${x.avg_rating} out of 5">★ ${x.avg_rating}</strong> (${x.rating_count} review${x.rating_count > 1 ? "s" : ""})` : "New provider"}</p><p>${esc(x.bio)}</p>${(x.work_photos || []).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${x.work_photos.map((id) => `<a href="${photoUrl(id)}" target="_blank" rel="noopener"><img src="${photoUrl(id)}" alt="Work by ${esc(x.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover"></a>`).join("")}</div>` : ""}<a class="btn sm" href="/book?provider_id=${x.id}&category_id=${x.category_id}" data-link>Book ${esc(x.name.split(" ")[0])}</a></article>`).join("");
-    } catch (e) { box.innerHTML = `<div style="grid-column:1/-1">${errBox(e.message)}<button class="btn" id="r2">Retry</button></div>`; $("#r2").onclick = load; }
+      } else box.innerHTML = list.map((x) => `<article class="card">${x.profile_photo ? `<img src="${photoUrl(x.profile_photo)}" alt="${esc(x.name)}" width="72" height="72" loading="lazy" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : `<div class="ico">${catIco(S.categories.find((c) => c.id === x.category_id))}</div>`}<h3>${esc(x.name)}</h3><p class="pbadges"><span class="okbadge" title="Approved by the Sajilo owner after reviewing submitted details. Not a background or identity check."><i data-lucide="badge-check"></i> Owner-approved</span>${x.membership_active ? ` <span class="badge s-Completed" style="font-size:.7rem">Member</span>` : ""}</p><p class="muted">${esc(x.category_name)} &middot; ${esc(x.city)}<br>${Number(x.experience)} yrs experience<br>${Number(x.rating_count) > 0 && x.avg_rating != null ? `<span class="rating"><i data-lucide="star"></i> <strong>${Number(x.avg_rating).toFixed(1)}</strong> / 5</span> from ${Number(x.rating_count)} completed-job review${Number(x.rating_count) > 1 ? "s" : ""}` : "No reviews yet"}</p><p>${esc(x.bio)}</p>${(x.work_photos || []).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${x.work_photos.map((id) => `<a href="${photoUrl(id)}" target="_blank" rel="noopener"><img src="${photoUrl(id)}" alt="Work by ${esc(x.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover"></a>`).join("")}</div>` : ""}<a class="btn sm" href="/book?provider_id=${x.id}&category_id=${x.category_id}" data-link>Book ${esc(x.name.split(" ")[0])}</a></article>`).join("");
+    } catch (e) { if (my !== seq || !box.isConnected) return; box.innerHTML = `<div style="grid-column:1/-1">${errBox(e.message)}<button class="btn" id="r2">Retry</button></div>`; $("#r2").onclick = load; }
     icons_();
   };
   $("#f").onsubmit = (e) => e.preventDefault();
-  $("#f").addEventListener("input", () => { clearTimeout(t); t = setTimeout(load, 300); });
+  $("#f").addEventListener("input", () => { seq++; filterCats(); clearTimeout(t); t = setTimeout(() => $("#f") && load(), 300); });
   load();
 }
 
@@ -392,7 +424,7 @@ async function book() {
   };
   const loadProv = async () => {
     const c = $("#cat").value, cur = q.get("provider_id"); const cat = S.categories.find((x) => String(x.id) === c);
-    $("#pr").textContent = cat ? `Starting from ${inr(cat.base_price)} (indicative)` : "";
+    $("#pr").textContent = cat ? (Number(cat.base_price) > 0 ? `Starting from ${inr(cat.base_price)} (indicative)` : "Request a quote: the final price is set on your booking.") : "";
     let perr = ""; try { provs = c ? await api("/providers?category_id=" + c) : []; } catch (e) { provs = []; perr = e.message; }
     $("#pe").innerHTML = perr ? errBox("Could not load providers: " + perr + " You can still book without a preference.") : ""; icons_();
     $("#prov").innerHTML = `<option value="">No preference — let Sajilo match</option>` + provs.map((p) => `<option value="${p.id}" ${String(p.id) === cur ? "selected" : ""}>${esc(p.name)} (${esc(p.city)})</option>`).join("");
@@ -440,7 +472,7 @@ const custExtra = (b) => {
   const canPay = b.payment_status !== "Paid" && b.price_set && ["Approved", "Accepted", "Completed"].includes(b.status);
   const payment = canPay
     ? Number(b.price) >= 1
-      ? `<div class="actions" style="margin-top:10px"><button class="btn gold sm" data-pay-booking="${b.id}">Pay ${inr(b.price)} online</button></div>`
+      ? `<div class="actions" style="margin-top:10px"><button class="btn gold sm" data-pay-booking="${b.id}">Pay ${inr(b.price)} online</button></div><p class="muted" style="margin:6px 0 0"><small>Refund terms are not published. Ask Sajilo on WhatsApp with reference ${esc(b.reference)} before paying.</small></p>`
       : `<p class="muted" role="status">No online payment is due for this ₹0 booking. Contact Sajilo if the amount is incorrect.</p>`
     : "";
   if (b.completion_code && ["Approved", "Accepted"].includes(b.status)) return payment + `<div class="note" style="margin-top:10px">Completion code: <strong style="font-size:1.4rem;letter-spacing:.2em">${esc(b.completion_code)}</strong><br><small>Give this code to your provider only after the work is finished. The job is marked complete when they enter it.</small></div>` + cancelBtn;
@@ -452,15 +484,20 @@ const custExtra = (b) => {
 async function dashboard() {
   if (!S.user || S.user.role !== "customer") return go("/login");
   let sig = "";
+  await ensureRef();
   const draw = async (first) => {
+    if (!first && document.querySelector(".dash-find:focus-within")) return;
     let list; try { list = await api("/bookings"); } catch (e) { if (first) throw e; return; }
     const s = JSON.stringify(list); if (s === sig) return; if (!first && document.querySelector(".fb-form:focus-within")) return; sig = s;
-    show(`<div class="wrap page-head"><div class="bk-top"><div><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Hello, ${esc(S.user.name.split(" ")[0])}</h1><p class="muted">Your bookings, kept fresh automatically.</p></div><a class="btn" href="/book" data-link><i data-lucide="plus"></i> New booking</a></div>
+    show(`<div class="wrap page-head"><div class="bk-top"><div><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Hello, ${esc(S.user.name.split(" ")[0])}</h1><p class="muted">Find help nearby, then track your bookings below.</p></div><a class="btn" href="/book" data-link><i data-lucide="plus"></i> New booking</a></div>
+    <section class="dash-find card" aria-labelledby="find-h"><h2 id="find-h">What do you need done?</h2>${searchForm("ds")}<div class="chips" aria-label="Book by service">${S.categories.map((c) => `<a class="chip" href="/book?category_id=${c.id}" data-link><span class="chip-ico">${catIco(c)}</span>${esc(c.name)}<small>${priceLabel(c)}</small></a>`).join("")}</div><p class="muted" style="margin:10px 0 0"><a href="/home" data-link>Browse the full home page</a> &middot; <a href="/services" data-link>All providers</a> &middot; <a href="/cancellation-refunds" data-link>Cancellation &amp; refunds</a></p></section>
+    <h2 style="margin-top:28px">My bookings</h2>${trustRow()}
     <div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b)}<div class="muted">${b.provider_name ? "Provider: <strong>" + esc(b.provider_name) + "</strong>" : "Awaiting provider match"}</div>${custExtra(b)}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="calendar-plus"></i></div><h2>No bookings yet</h2><p>Book your first job and track it here from request to completion.</p><a class="btn" href="/book" data-link>Book a job</a></div>`}</div></div>`);
+    bindSearch("ds");
     app.querySelectorAll("[data-pay-booking]").forEach((button) => button.onclick = () => {
       startRazorpayPayment("/payments/bookings/" + button.dataset.payBooking + "/order", {}, async () => { sig = ""; await draw(false); });
     });
-    app.querySelectorAll("[data-cancel]").forEach((bt) => bt.onclick = async () => { if (busy || !confirm("Cancel this booking?")) return; busy = true; try { await api("/bookings/" + bt.dataset.cancel + "/cancel", { method: "POST" }); toast("Booking cancelled."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
+    app.querySelectorAll("[data-cancel]").forEach((bt) => bt.onclick = async () => { if (busy || !confirm("Cancel this booking? Cancelling does not automatically issue a refund. If you have paid, contact Sajilo on WhatsApp with your booking reference and payment ID.")) return; busy = true; try { await api("/bookings/" + bt.dataset.cancel + "/cancel", { method: "POST" }); toast("Booking cancelled."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
     app.querySelectorAll("[data-fb]").forEach((f) => f.onsubmit = async (e) => { e.preventDefault(); if (busy) return; const d = Object.fromEntries(new FormData(f)); busy = true; try { await api("/bookings/" + f.dataset.fb + "/feedback", { method: "POST", body: { rating: Number(d.rating), feedback: d.feedback.trim() } }); toast("Thank you for your feedback."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
   };
   await draw(true); poll(() => draw(false));
