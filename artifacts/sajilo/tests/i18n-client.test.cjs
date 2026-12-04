@@ -126,6 +126,20 @@ test("every surface has the language switch", () => {
   }
 });
 
+test("privacy policy clearly discloses sensitive data, purpose, consent and safeguards", () => {
+  const policy = read("templates/privacy_policy.html");
+  const translations = read("static/i18n/privacy.js");
+  for (const phrase of ["GPS and precise location", "dispatch", "Provider government ID, including Aadhaar",
+    "manual provider-application review", "Personal profile details", "separate consent", "role-based access",
+    "CSRF checks", "owner/admin", "five minutes"]) {
+    assert.ok(policy.toLowerCase().includes(phrase.toLowerCase()), `missing privacy disclosure: ${phrase}`);
+  }
+  for (const key of ["privacy.36", "privacy.37", "privacy.38", "privacy.39", "privacy.40"]) {
+    assert.match(policy, new RegExp(`data-i18n-html="${key}"`));
+    assert.ok(translations.includes(`"${key}"`), `missing localized privacy summary: ${key}`);
+  }
+});
+
 test("referral owner-terms accessor and editor binding are unchanged", () => {
   const s = read("static/referrals.js");
   assert.match(s, /function ownerTerms\(data\) \{[^\n]*\}/);

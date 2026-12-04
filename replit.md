@@ -13,6 +13,8 @@ A local service marketplace with customer bookings, owner-approved providers, an
 - Providers apply separately and may sign in only after owner approval.
 - Government-ID proof is required only for provider applications. Customers must not be asked to upload identity documents.
 - Provider ID uploads accept masked Aadhaar or another government ID only; never collect Aadhaar numbers in a form, Aadhaar OTPs, biometrics, OCR output, or claim government/background verification. Keep files in private App Storage, expose retrieval only to the owner/admin with access logging, and disclose the 90-day review retention and 24-hour incomplete-draft cleanup.
+- Live provider GPS is optional and requires per-session consent plus browser/device permission for an assigned, accepted job. Keep it foreground-only, show no route history, and disclose its dispatch/coordination purpose and five-minute point expiry. Customer location permission is optional; a manually selected booking pin is available.
+- Disclose account and optional profile fields (date of birth, photo, saved services/providers), their account/booking and saved-choice purposes, and how to clear them. Do not request customer identity documents.
 - Owner portal is `/owner-admin`, never linked from public navigation.
 - Initial owner username is `admin`; the user requested the default password `ChangeMe123`. It must be replaced at first login before any management access.
 - Leaflet/OpenStreetMap for interactive pins, Google Maps links for live provider navigation; no API key required.
