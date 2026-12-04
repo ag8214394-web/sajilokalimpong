@@ -57,6 +57,23 @@ Endpoints:
 
 Leaflet loaded from pinned CDN (1.9.4) in index; OpenStreetMap tiles with attribution. Picker click/drag selects coordinates, button to use geolocation, map can pan/zoom with instructions. Explicit geolocation errors; never silently hide them. Default map view Kalimpong [27.0594,88.4695], but not selected until clicked. Provider map shows actual persisted pin; Get Directions opens `https://www.google.com/maps/dir/?api=1&destination=LAT,LNG&travelmode=driving` (Google handles live navigation). Also full map link. Mobile-responsive, keyboard accessible, label all inputs, no emojis.
 
+## Customer history and profile
+
+All paths below are relative to `/sajilo-api`, use the existing signed session, and require the `customer` role except the provider contact setting. All writes require CSRF.
+
+- `/profile` and `/favorites` are authenticated frontend pages. `/dashboard` retains booking payment/cancel/review controls and adds current/past/status/text filters and details.
+- GET/PATCH `/customer/profile` → `{name,mobile,email,date_of_birth,photo_url}`. PATCH accepts only `name` and optional ISO `date_of_birth` (null clears it); sign-in details are read-only.
+- POST `/customer/profile/photo-upload` `{size,content_type}` → `{upload_id,upload_url}`. Upload at most 1 MB PNG/JPEG/WebP **directly to the signed URL**, without session headers/cookies. POST `/customer/profile/photo` `{upload_id}` finalizes decoded/re-encoded private storage; DELETE removes it. GET `/customer/profile/photo` serves only the current customer's photo, never a public object path.
+- GET `/customer/favorites` → `{services,providers,frequent_services}`. Provider entries are `{favorite_id,available,provider,name}`; unavailable entries have no provider object. Frequent services include booking_count from this customer's non-cancelled bookings.
+- PUT/DELETE `/customer/favorites/services/{category_id}` saves/removes a service.
+- PUT `/customer/favorites/providers/{provider_id}` saves an approved provider. DELETE `/customer/favorites/providers/{favorite_id}` uses the **favorite record ID**, not the provider ID.
+- GET `/customer/bookings/{id}` returns only the customer's own full booking and `{provider_available,provider_business_phone}`. Direct contact is present only for a currently approved matching provider who explicitly shared a business number; no private sign-in contact is exposed.
+- GET `/customer/bookings/{id}/reorder` returns current category price and eligible provider preference plus address/pin/contact/notes. Never copy the previous schedule, payment, completion code or WhatsApp consent; require a new future date and explicit submission.
+- PATCH `/provider/business-contact` `{business_phone}` lets approved providers explicitly share a separate customer-facing number; `""` revokes sharing. Only private `/provider/me` and authorized customer's booking details include it.
+- Account anonymization clears customer profiles, favorites and pending uploads, and durably queues obsolete storage objects for deletion.
+
+Storage cleanup retries run during photo operations and account anonymization. Operators can process expired uploads and retry the durable deletion queue with `flask --app app cleanup-customer-photos` from the Sajilo directory.
+
 ## Local support and trust
 
 Public Sajilo helpline: `+91 3552-355627`, tap-to-call `tel:+913552355627`. Display the service area as Kalimpong, West Bengal, India. Use truthful reassurance: owner-approved providers, trackable bookings, indicative INR pricing, and booking contact/location details shared with the owner and assigned approved provider. Do not invent reviews, ratings, background/identity verification, support hours, or guarantees.

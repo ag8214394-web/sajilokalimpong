@@ -38,6 +38,7 @@
     <h2>1. Information we collect</h2>
     <ul>
       <li><strong>Account details:</strong> your name, email address, mobile number and account role. Passwords are stored as password hashes, not as readable passwords.</li>
+      <li><strong>Optional customer profile:</strong> date of birth, profile picture, saved services and saved providers. Date of birth is optional and can be cleared. Profile pictures are stored in private cloud storage, resized and re-encoded to remove original image metadata, and are served only to the signed-in customer.</li>
       <li><strong>Provider applications:</strong> location/city, trade or service category, years of experience, work description and approval status.</li>
       <li><strong>Service bookings:</strong> service category, job description, address, selected map coordinates, booking reference, assigned provider, booking status, timestamps and any recorded price information.</li>
       <li><strong>Online payments:</strong> payment purpose, amount, payment status, Razorpay order and payment IDs, and membership term when applicable. Razorpay processes the checkout and payment details. Sajilo does not receive or store your card number, UPI PIN or banking password.</li>
@@ -56,7 +57,7 @@
     <ul>
       <li>The Sajilo owner/admin can access customer, provider and booking information to manage the marketplace.</li>
       <li>The provider assigned to a booking can see the customer's service details, contact information, address and map location needed to perform that job.</li>
-      <li>Approved providers' names, service categories, city, experience and work descriptions appear in the public directory. Provider email addresses and mobile numbers are not included in the public directory response.</li>
+      <li>Approved providers' names, service categories, city, experience and work descriptions appear in the signed-in directory. Provider login email addresses and mobile numbers are not included in the directory response. A provider may separately choose to share a business contact number with customers who have booked them, and can stop sharing it.</li>
       <li>Razorpay processes payment details to complete online checkout and sends Sajilo transaction identifiers and payment status. Infrastructure and third-party resource providers process the information needed to deliver their services. We may also disclose information where required by law or necessary to address fraud, safety or legal claims.</li>
     </ul>
 
@@ -74,6 +75,7 @@
     <h2>6. Storage, retention and security</h2>
     <p>Account and booking records are stored on the Sajilo server. The current service does not automatically delete those records after a fixed period. Information remains stored unless removed through a verified support request or an appropriate administrative action. Some records may need to be retained for disputes, security or legal obligations; contact support to discuss your particular request.</p>
     <p>When an admin removes a customer account, Sajilo disables the login and removes the customer's contact and identifying details from the account and linked booking details. Booking dates, service/status, prices and payment records may be retained anonymously for service history and financial records.</p>
+    <p>Customer account removal also clears date of birth, saved choices and profile photo references. Replaced or removed photos are queued for deletion from private storage, with retries when storage is temporarily unavailable. Temporary upload objects are eligible for removal after their short-lived upload permission expires.</p>
     <p>Sajilo uses password hashing, access controls and secure HTTPS connections on the published service. No online service can guarantee complete security. Keep your password private and report suspected account misuse to support.</p>
 
     <h2>7. Your choices and privacy requests</h2>

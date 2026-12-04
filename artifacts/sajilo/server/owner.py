@@ -147,12 +147,24 @@ def delete_customer(customer_id):
             )
         """, (customer_id,))
         db.execute("DELETE FROM password_resets WHERE user_id=?", (customer_id,))
+        from .customer_storage import queue_delete
+        profile = db.execute("SELECT photo_path FROM customer_profiles WHERE user_id=?", (customer_id,)).fetchone()
+        if profile:
+            queue_delete(db, profile["photo_path"])
+        for upload in db.execute("SELECT object_path,expires_at FROM customer_photo_uploads WHERE customer_id=?", (customer_id,)):
+            queue_delete(db, upload["object_path"], upload["expires_at"])
+        db.execute("DELETE FROM customer_photo_uploads WHERE customer_id=?", (customer_id,))
+        db.execute("DELETE FROM customer_profiles WHERE user_id=?", (customer_id,))
+        db.execute("DELETE FROM customer_favorite_services WHERE customer_id=?", (customer_id,))
+        db.execute("DELETE FROM customer_favorite_providers WHERE customer_id=?", (customer_id,))
         db.execute("""
             UPDATE users
             SET name='Deleted customer',email=NULL,mobile='',phone_key=NULL,
                 password_hash=?,status='rejected',auth_version=auth_version+1
             WHERE id=? AND role='customer'
         """, (generate_password_hash(secrets.token_urlsafe(32)), customer_id))
+    from .customer_storage import cleanup
+    cleanup(db)
     return jsonify(message="Customer access and identifying details removed. Booking and payment history was retained anonymously.")
 
 
