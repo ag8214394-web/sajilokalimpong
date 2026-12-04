@@ -101,6 +101,10 @@ def csrf_token():
 
 def load_user():
     g.user = None
+    # The public, read-only directory must remain available even if an old
+    # session cannot be looked up. It exposes no account or marketplace data.
+    if request.endpoint == "emergency_page" and request.method in {"GET", "HEAD"}:
+        return
     # Only this exact endpoint uses Meta HMAC authentication instead of session/CSRF.
     if request.endpoint in (
         "whatsapp_webhook.verify", "whatsapp_webhook.receive", "payments.razorpay_webhook",

@@ -14,6 +14,7 @@ from server.customer import customer
 from server.scheduling import scheduling
 from server.arrival import arrival, purge_locations, start_retention_worker
 from server.referrals import referrals
+from server.emergency import EMERGENCY_CONTACTS, VERIFIED_ON
 
 
 def create_app():
@@ -100,7 +101,7 @@ def create_app():
     @app.get("/sitemap.xml")
     def sitemap():
         urls = "".join(f"<url><loc>{request.url_root.rstrip('/')}{path}</loc></url>"
-                       for path in ("/privacy-policy",))
+                       for path in ("/privacy-policy", "/emergency"))
         xml = f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
         return Response(xml, mimetype="application/xml")
 
@@ -108,6 +109,12 @@ def create_app():
     @app.get("/privacy")
     def privacy_policy():
         return render_template("privacy_policy.html")
+
+    @app.get("/emergency")
+    def emergency_page():
+        # Public read-only numbers, not a marketplace booking or dispatch request.
+        return render_template("emergency.html", emergency_contacts=EMERGENCY_CONTACTS,
+                               verified_on=VERIFIED_ON)
 
     @app.get("/")
     @app.get("/home")
