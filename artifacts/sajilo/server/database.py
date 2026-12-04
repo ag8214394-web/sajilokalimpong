@@ -203,7 +203,7 @@ def membership_fees():
 def provider_record(provider_id, private=False):
     row = get_db().execute("""
         SELECT u.id,u.name,u.email,u.mobile,u.status,p.city,p.category_id,p.experience,p.bio,
-               c.name AS category_name,
+               c.name AS category_name,p.business_phone,
                (SELECT ROUND(AVG(rating)::numeric,1)::float FROM bookings WHERE provider_id=u.id AND rating IS NOT NULL) AS avg_rating,
                (SELECT COUNT(rating) FROM bookings WHERE provider_id=u.id) AS rating_count,
                (SELECT id FROM provider_photos WHERE user_id=u.id AND kind='profile' ORDER BY id DESC LIMIT 1) AS profile_photo,
@@ -223,6 +223,7 @@ def provider_record(provider_id, private=False):
     if not private:
         data.pop("email")
         data.pop("mobile")
+        data.pop("business_phone")
         data.pop("commission_override")
         data.pop("commission_percent")
     return data

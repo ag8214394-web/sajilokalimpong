@@ -43,6 +43,7 @@ async function api(path, opts = {}, csrfRetried = false) {
         return api(path, opts, true);
       }
       S.user = refreshed.user;
+      C.reset();
       renderNav();
       if (refreshed.user) await route();
       else forceLogin();
@@ -119,6 +120,7 @@ async function loadSession() {
   S.user = j.user; S.csrf = j.csrf;
   if ((S.user?.id ?? null) !== previousId) {
     S.categories = []; S.locations = []; S.categoriesFull = false;
+    C.reset();
   }
   renderNav();
 }
@@ -139,6 +141,7 @@ async function refreshSession() {
       return;
     }
     S.user = fresh.user;
+    C.reset();
     renderNav();
     refresher = null;
     await route();
@@ -162,7 +165,7 @@ function renderNav() {
   let h = "";
   if (!u) h = a("/login", "Log in") + a("/signup", "Sign up", "cta") + a("/provider/login", "For providers") + a("/contact", "Contact us") + a("/cancellation-refunds", "Cancellation &amp; refunds");
   else {
-    if (u.role === "customer") h = a("/home", "Home") + a("/services", "Services") + a("/book", "Book a job") + a("/dashboard", "My bookings") + a("/contact", "Contact us");
+    if (u.role === "customer") h = a("/home", "Home") + a("/services", "Services") + a("/book", "Book a job") + a("/dashboard", "My bookings") + a("/favorites", "Saved") + a("/profile", "Profile") + a("/contact", "Contact us");
     if (u.role === "provider") h = a("/services", "Services") + a("/provider/dashboard", "Provider desk") + a("/contact", "Contact us");
     if (u.role === "admin") h = a("/owner-admin", "Manage");
     h += `<button id="logout">Log out</button>`;
@@ -177,6 +180,7 @@ function forceLogin() {
     : current === "/provider/dashboard" || current === "/provider/login" ? "/provider/login" : "/login";
   authRedirecting = true;
   S.user = null; S.categories = []; S.locations = []; S.categoriesFull = false; refresher = null;
+  C.reset();
   history.replaceState({}, "", target);
   renderNav();
   document.title = target === "/owner-admin" ? "Owner sign in — Sajilo" : target === "/provider/login" ? "Provider login — Sajilo" : "Sign in — Sajilo";
@@ -199,6 +203,7 @@ async function ensureRef() {
   if (!S.user) throw new Error("Sign in to view services.");
   if (!S.categoriesFull) { S.categories = await api("/categories"); S.categoriesFull = true; }
   if (!S.locations.length) S.locations = await api("/locations");
+  if (S.user.role === "customer") await C.loadFav(true);
 }
 async function ensureApplicationCategories() {
   if (!S.categories.length || S.categoriesFull) {
@@ -214,7 +219,7 @@ const cityList = () => `<datalist id="cities">${[...new Set([LOCATION, ...S.loca
 const routes = {
   "/": home, "/home": home, "/contact": contactPage, "/cancellation-refunds": policyPage, "/services": services, "/book": book, "/login": () => authPage("customer", "login"), "/signup": () => authPage("customer", "signup"),
   "/dashboard": dashboard, "/provider/login": () => authPage("provider", "login"), "/provider/register": async () => { await ensureApplicationCategories(); authPage("provider", "signup"); },
-  "/provider/dashboard": providerDash, "/owner-admin": owner, "/forgot-password": () => resetPage("customer"), "/provider/forgot-password": () => resetPage("provider"), "/owner-admin/recover": recoverPage,
+  "/provider/dashboard": providerDash, "/profile": () => C.profilePage(), "/favorites": () => C.favoritesPage(), "/owner-admin": owner, "/forgot-password": () => resetPage("customer"), "/provider/forgot-password": () => resetPage("provider"), "/owner-admin/recover": recoverPage,
 };
 const PUBLIC_AUTH_PAGES = new Set(["/login", "/signup", "/provider/login", "/provider/register", "/forgot-password", "/provider/forgot-password", "/owner-admin", "/owner-admin/recover", "/contact", "/cancellation-refunds"]);
 function dashboardPath(user = S.user) {
@@ -223,6 +228,7 @@ function dashboardPath(user = S.user) {
 async function route() {
   authRedirecting = false;
   refresher = null; $("#nav").classList.remove("open");
+  C.leave();
   const p = location.pathname.replace(/\/+$/, "") || "/";
   renderNav();
   if (!S.user && !PUBLIC_AUTH_PAGES.has(p)) {
@@ -236,7 +242,7 @@ async function route() {
   }
   skeleton();
   const f = routes[p];
-  const pageNames = {"/":"Trusted local help in Kalimpong", "/home":"Local help in Kalimpong", "/contact":"Contact us", "/cancellation-refunds":"Cancellation and refunds", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal"};
+  const pageNames = {"/":"Trusted local help in Kalimpong", "/home":"Local help in Kalimpong", "/contact":"Contact us", "/cancellation-refunds":"Cancellation and refunds", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/profile":"My profile", "/favorites":"Saved services and providers", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal"};
   document.title = (pageNames[p] || "Page not found") + " — Sajilo";
   if (!f) return show(`<div class="wrap section"><div class="empty"><div class="ico"><i data-lucide="map-pin-off"></i></div><h2>Wrong turn</h2><p>This page does not exist.</p><a class="btn" href="/" data-link>Back home</a></div></div>`);
   try { await f(); } catch (e) { if (!authRedirecting) retry(e.message, route); }
@@ -264,7 +270,7 @@ function support() {
   <div class="actions"><a class="btn alt sm" href="/contact" data-link><i data-lucide="life-buoy"></i> Contact us</a><a class="btn alt sm" href="/cancellation-refunds" data-link><i data-lucide="file-text"></i> Cancellation &amp; refunds</a></div></div>${faqHtml()}</div></section>`;
 }
 function catCard(c) {
-  return `<a class="card cat-card reveal" href="/book?category_id=${c.id}" data-link data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}"><div class="ico">${catIco(c)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="price">${priceLabel(c)}</span><span class="cat-go">Book this <i data-lucide="arrow-right"></i></span></a>`;
+  return `<div class="cat-cell reveal" data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}">${C.saveSvcBtn(c)}<a class="card cat-card" href="/book?category_id=${c.id}" data-link data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}"><div class="ico">${catIco(c)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="price">${priceLabel(c)}</span><span class="cat-go">Book this <i data-lucide="arrow-right"></i></span></a></div>`;
 }
 const searchForm = (id, q = "", city = LOCATION) => `<form class="search big" id="${id}" role="search" aria-label="Search services"><label class="sr-only" for="${id}q">Service or provider name</label><span class="s-ico"><i data-lucide="search"></i></span><input id="${id}q" type="search" value="${esc(q)}" placeholder="Plumber, electrician, a name..." autocomplete="off"><label class="sr-only" for="${id}c">Location</label><span class="s-ico"><i data-lucide="map-pin"></i></span><input id="${id}c" list="cities" value="${esc(city)}" autocomplete="off">${cityList()}<button class="btn" type="submit">Search</button></form>`;
 const bindSearch = (id) => { $("#" + id).onsubmit = (e) => { e.preventDefault(); const p = new URLSearchParams(); const q = $("#" + id + "q").value.trim(), c = $("#" + id + "c").value.trim(); if (q) p.set("q", q); if (c) p.set("city", c); go("/services" + (p.toString() ? "?" + p : "")); }; };
@@ -309,7 +315,7 @@ async function services() {
   let t, seq = 0;
   const filterCats = () => {
     const term = $("#q").value.trim().toLowerCase(), cat = $("#cat").value; let n = 0;
-    app.querySelectorAll("#cats .cat-card").forEach((el) => { const vis = (!cat || el.dataset.cat === cat) && (!term || el.dataset.name.includes(term)); el.hidden = !vis; if (vis) n++; });
+    app.querySelectorAll("#cats .cat-cell").forEach((el) => { const vis = (!cat || el.dataset.cat === cat) && (!term || el.dataset.name.includes(term)); el.hidden = !vis; if (vis) n++; });
     const e = $("#catsEmpty"); if (e) e.hidden = n > 0 || !S.categories.length;
   };
   const load = async () => {
@@ -325,7 +331,7 @@ async function services() {
       if (!list.length) {
         const filtered = p.toString();
         box.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="${filtered ? "search-x" : "users-round"}"></i></div><h3>${filtered ? "No providers match yet" : "No providers listed yet"}</h3><p>${filtered ? "Try another city or service, or clear the filters." : "We only list real, owner-approved tradespeople. The first approvals will appear here soon. You can still place a booking and our team will find you a match."}</p><div class="actions" style="justify-content:center"><a class="btn" href="/book" data-link>Book a job</a><a class="btn alt" href="/provider/register" data-link>Join as provider</a></div></div>`;
-      } else box.innerHTML = list.map((x) => `<article class="card">${x.profile_photo ? `<img src="${photoUrl(x.profile_photo)}" alt="${esc(x.name)}" width="72" height="72" loading="lazy" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : `<div class="ico">${catIco(S.categories.find((c) => c.id === x.category_id))}</div>`}<h3>${esc(x.name)}</h3><p class="pbadges"><span class="okbadge" title="Approved by the Sajilo owner after reviewing submitted details. Not a background or identity check."><i data-lucide="badge-check"></i> Owner-approved</span>${x.membership_active ? ` <span class="badge s-Completed" style="font-size:.7rem">Member</span>` : ""}</p><p class="muted">${esc(x.category_name)} &middot; ${esc(x.city)}<br>${Number(x.experience)} yrs experience<br>${Number(x.rating_count) > 0 && x.avg_rating != null ? `<span class="rating"><i data-lucide="star"></i> <strong>${Number(x.avg_rating).toFixed(1)}</strong> / 5</span> from ${Number(x.rating_count)} completed-job review${Number(x.rating_count) > 1 ? "s" : ""}` : "No reviews yet"}</p><p>${esc(x.bio)}</p>${(x.work_photos || []).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${x.work_photos.map((id) => `<a href="${photoUrl(id)}" target="_blank" rel="noopener"><img src="${photoUrl(id)}" alt="Work by ${esc(x.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover"></a>`).join("")}</div>` : ""}<a class="btn sm" href="/book?provider_id=${x.id}&category_id=${x.category_id}" data-link>Book ${esc(x.name.split(" ")[0])}</a></article>`).join("");
+      } else box.innerHTML = list.map((x) => `<article class="card prov-card">${C.saveProvBtn(x)}${x.profile_photo ? `<img src="${photoUrl(x.profile_photo)}" alt="${esc(x.name)}" width="72" height="72" loading="lazy" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : `<div class="ico">${catIco(S.categories.find((c) => c.id === x.category_id))}</div>`}<h3>${esc(x.name)}</h3><p class="pbadges"><span class="okbadge" title="Approved by the Sajilo owner after reviewing submitted details. Not a background or identity check."><i data-lucide="badge-check"></i> Owner-approved</span>${x.membership_active ? ` <span class="badge s-Completed" style="font-size:.7rem">Member</span>` : ""}</p><p class="muted">${esc(x.category_name)} &middot; ${esc(x.city)}<br>${Number(x.experience)} yrs experience<br>${Number(x.rating_count) > 0 && x.avg_rating != null ? `<span class="rating"><i data-lucide="star"></i> <strong>${Number(x.avg_rating).toFixed(1)}</strong> / 5</span> from ${Number(x.rating_count)} completed-job review${Number(x.rating_count) > 1 ? "s" : ""}` : "No reviews yet"}</p><p>${esc(x.bio)}</p>${(x.work_photos || []).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${x.work_photos.map((id) => `<a href="${photoUrl(id)}" target="_blank" rel="noopener"><img src="${photoUrl(id)}" alt="Work by ${esc(x.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover"></a>`).join("")}</div>` : ""}<a class="btn sm" href="/book?provider_id=${x.id}&category_id=${x.category_id}" data-link>Book ${esc(x.name.split(" ")[0])}</a></article>`).join("");
     } catch (e) { if (my !== seq || !box.isConnected) return; box.innerHTML = `<div style="grid-column:1/-1">${errBox(e.message)}<button class="btn" id="r2">Retry</button></div>`; $("#r2").onclick = load; }
     icons_();
   };
@@ -395,9 +401,17 @@ async function book() {
   }
   await ensureRef();
   const q = new URLSearchParams(location.search); let pin = null, marker = null, provs = [];
+  let ro = null;
+  if (q.get("reorder_id")) {
+    ro = await api("/customer/bookings/" + encodeURIComponent(q.get("reorder_id")) + "/reorder");
+    // The owner may have changed prices since the directory was loaded.
+    S.categories = S.categories.map((c) => c.id === ro.category_id ? { ...c, base_price: ro.current_price } : c);
+    q.set("category_id", ro.category_id);
+    if (ro.provider_id && ro.provider_available) q.set("provider_id", ro.provider_id); else q.delete("provider_id");
+  }
   const min = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4 + 36e5).toISOString().slice(0, 16);
   show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Book a job</h1><p class="muted">Final price is confirmed by your provider after our team approves the booking.</p>
-  <form id="bf" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start" novalidate><div class="card"><div id="msg"></div>
+  ${ro ? C.reorderNote(ro) : ""}<form id="bf" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start" novalidate><div class="card"><div id="msg"></div>
   <div class="field"><label for="cat">Service</label><select id="cat" required>${catOpts(q.get("category_id"), "Choose a service")}</select><small class="muted" id="pr"></small></div>
   <div class="field"><label for="prov">Preferred provider (optional)</label><select id="prov"></select><div id="pe"></div></div>
   <div class="row2"><div class="field"><label for="city">Location</label><input id="city" list="cities" value="${LOCATION}" required>${cityList()}</div><div class="field"><label for="phone">Contact phone</label><input id="phone" type="tel" value="${esc(S.user.mobile || "")}" required></div></div>
@@ -422,14 +436,27 @@ async function book() {
     if (!navigator.geolocation) return ($("#msg").innerHTML = errBox("Your browser does not support geolocation. Click the map instead."), icons_());
     navigator.geolocation.getCurrentPosition((p) => { $("#msg").innerHTML = ""; setPin({ lat: p.coords.latitude, lng: p.coords.longitude }, true); }, (er) => { $("#msg").innerHTML = errBox(er.code === 1 ? "Location permission was denied. Allow it in your browser or click the map." : er.code === 3 ? "Finding your location timed out. Try again or click the map." : "Your location is unavailable. Click the map instead."); icons_(); }, { enableHighAccuracy: true, timeout: 12000 });
   };
+  let provSeq = 0;
   const loadProv = async () => {
+    const my = ++provSeq;
     const c = $("#cat").value, cur = q.get("provider_id"); const cat = S.categories.find((x) => String(x.id) === c);
     $("#pr").textContent = cat ? (Number(cat.base_price) > 0 ? `Starting from ${inr(cat.base_price)} (indicative)` : "Request a quote: the final price is set on your booking.") : "";
-    let perr = ""; try { provs = c ? await api("/providers?category_id=" + c) : []; } catch (e) { provs = []; perr = e.message; }
-    $("#pe").innerHTML = perr ? errBox("Could not load providers: " + perr + " You can still book without a preference.") : ""; icons_();
+    let perr = "", list = []; try { list = c ? await api("/providers?category_id=" + c) : []; } catch (e) { list = []; perr = e.message; }
+    if (my !== provSeq || !$("#prov")) return;
+    provs = list;
+    const lost = cur && !perr && !provs.some((p) => String(p.id) === cur);
+    if (lost || (cur && perr)) q.delete("provider_id");
+    $("#pe").innerHTML = (perr ? errBox("Could not load providers: " + perr + (cur ? " Your preferred provider could not be confirmed, so this request is set to No preference." : " You can still book without a preference.")) : "")
+      + (lost ? `<div class="note warn-line" role="status"><i data-lucide="triangle-alert"></i> Your chosen provider is no longer available for this service. This request is set to No preference; Sajilo will match an owner-approved provider.</div>` : ""); icons_();
     $("#prov").innerHTML = `<option value="">No preference — let Sajilo match</option>` + provs.map((p) => `<option value="${p.id}" ${String(p.id) === cur ? "selected" : ""}>${esc(p.name)} (${esc(p.city)})</option>`).join("");
   };
   $("#cat").onchange = () => { q.delete("provider_id"); loadProv(); }; loadProv();
+  if (ro) {
+    if (ro.city) $("#city").value = ro.city;
+    if (ro.phone) $("#phone").value = ro.phone;
+    $("#addr").value = ro.address || ""; $("#notes").value = ro.notes || ""; $("#when").value = "";
+    if (isFinite(ro.latitude) && isFinite(ro.longitude) && ro.latitude != null) setPin({ lat: Number(ro.latitude), lng: Number(ro.longitude) }, true);
+  }
   $("#bf").onsubmit = async (e) => {
     e.preventDefault(); if (busy) return; const v = (i) => $("#" + i).value.trim();
     const fail = (m) => { $("#msg").innerHTML = errBox(m); icons_(); $("#msg").scrollIntoView({ block: "center" }); };
@@ -486,14 +513,19 @@ async function dashboard() {
   let sig = "";
   await ensureRef();
   const draw = async (first) => {
-    if (!first && document.querySelector(".dash-find:focus-within")) return;
+    if (!first && document.querySelector(".dash-find:focus-within,.hist-filters:focus-within")) return;
     let list; try { list = await api("/bookings"); } catch (e) { if (first) throw e; return; }
-    const s = JSON.stringify(list); if (s === sig) return; if (!first && document.querySelector(".fb-form:focus-within")) return; sig = s;
+    const s = JSON.stringify(list); if (s === sig) return; if (!first && document.querySelector(".fb-form:focus-within")) return;
+    if (!first && sig) { const tok = C.token(); try { await C.loadFav(true); } catch { /* keep last saved list; bookings still refresh */ } if (!C.alive(tok)) return; }
+    sig = s;
     show(`<div class="wrap page-head"><div class="bk-top"><div><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Hello, ${esc(S.user.name.split(" ")[0])}</h1><p class="muted">Find help nearby, then track your bookings below.</p></div><a class="btn" href="/book" data-link><i data-lucide="plus"></i> New booking</a></div>
     <section class="dash-find card" aria-labelledby="find-h"><h2 id="find-h">What do you need done?</h2>${searchForm("ds")}<div class="chips" aria-label="Book by service">${S.categories.map((c) => `<a class="chip" href="/book?category_id=${c.id}" data-link><span class="chip-ico">${catIco(c)}</span>${esc(c.name)}<small>${priceLabel(c)}</small></a>`).join("")}</div><p class="muted" style="margin:10px 0 0"><a href="/home" data-link>Browse the full home page</a> &middot; <a href="/services" data-link>All providers</a> &middot; <a href="/cancellation-refunds" data-link>Cancellation &amp; refunds</a></p></section>
+    ${C.frequentStrip()}
     <h2 style="margin-top:28px">My bookings</h2>${trustRow()}
-    <div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b)}<div class="muted">${b.provider_name ? "Provider: <strong>" + esc(b.provider_name) + "</strong>" : "Awaiting provider match"}</div>${custExtra(b)}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="calendar-plus"></i></div><h2>No bookings yet</h2><p>Book your first job and track it here from request to completion.</p><a class="btn" href="/book" data-link>Book a job</a></div>`}</div></div>`);
+    ${list.length ? C.histFilters(list) : ""}
+    <div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk" data-hist="${esc(b.status)}" data-when="${esc(b.scheduled_at)}" data-text="${esc((b.reference + " " + b.category_name + " " + (b.provider_name || "") + " " + b.address).toLowerCase())}">${bkHead(b)}${bkMeta(b)}<div class="muted">${b.provider_name ? "Provider: <strong>" + esc(b.provider_name) + "</strong>" : "Awaiting provider match"}</div>${custExtra(b)}${C.histActions(b)}</article>`).join("") + `<div class="empty" id="histNone" hidden><div class="ico"><i data-lucide="filter-x"></i></div><h3>No bookings match these filters</h3><p>Try another status or show all bookings.</p><button class="btn alt sm" type="button" id="histReset">Show all bookings</button></div>` : `<div class="empty"><div class="ico"><i data-lucide="calendar-plus"></i></div><h2>No bookings yet</h2><p>Book your first job and track it here from request to completion.</p><a class="btn" href="/book" data-link>Book a job</a></div>`}</div></div>`);
     bindSearch("ds");
+    C.bindHist();
     app.querySelectorAll("[data-pay-booking]").forEach((button) => button.onclick = () => {
       startRazorpayPayment("/payments/bookings/" + button.dataset.payBooking + "/order", {}, async () => { sig = ""; await draw(false); });
     });
@@ -501,14 +533,16 @@ async function dashboard() {
     app.querySelectorAll("[data-fb]").forEach((f) => f.onsubmit = async (e) => { e.preventDefault(); if (busy) return; const d = Object.fromEntries(new FormData(f)); busy = true; try { await api("/bookings/" + f.dataset.fb + "/feedback", { method: "POST", body: { rating: Number(d.rating), feedback: d.feedback.trim() } }); toast("Thank you for your feedback."); sig = ""; } catch (er) { toast(er.message); } finally { busy = false; draw(false); } });
   };
   await draw(true); poll(() => draw(false));
+  const openId = new URLSearchParams(location.search).get("booking_id");
+  if (openId) C.openDetail(openId);
 }
 
 async function providerDash() {
   if (!S.user || S.user.role !== "provider") return go("/provider/login");
   let sig = "";
-  const draw = async (first) => {
+  const draw = async (first, force) => {
     let list, me, fees; try { [list, me, fees] = await Promise.all([api("/bookings"), api("/provider/me"), api("/provider/membership")]); } catch (e) { if (first) throw e; return; }
-    const s = JSON.stringify([list, me, fees]); if (s === sig) return; if (!first && document.querySelector(".code-in:focus")) return; sig = s;
+    const s = JSON.stringify([list, me, fees]); if (s === sig) return; if (!first && !force && document.querySelector(".code-in:focus,.bc-form:focus-within")) return; sig = s;
     show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Provider desk</h1><p class="muted">Jobs approved by Sajilo and assigned to you, ${esc(S.user.name)}.</p>
     ${(() => { const done = list.filter((b) => b.status === "Completed" && b.price != null), gross = done.reduce((t, b) => t + Number(b.price), 0), fee = done.reduce((t, b) => t + Number(b.price) * Number(b.commission_percent || 0) / 100, 0); return `<section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">Earnings</h2><p style="margin:0">Completed work ${inr(gross)} &minus; Sajilo commission ${inr(fee)} = <strong>${inr(gross - fee)}</strong></p><p class="muted" style="margin:6px 0 0">Your commission rate on new jobs: ${Number(me.commission_percent)}%.</p></section>`; })()}
     <section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">Membership</h2>
@@ -516,6 +550,7 @@ async function providerDash() {
     ${fees.monthly || fees.annual ? `<p class="muted" style="margin:0 0 10px">Plans: ${[fees.monthly ? `Monthly ${inr(fees.monthly)}` : "", fees.annual ? `Annual ${inr(fees.annual)}` : ""].filter(Boolean).join(" &middot; ")}. Pay securely online or contact Sajilo for cash/UPI.</p>
     <div class="actions">${fees.monthly ? `<button class="btn alt sm" data-pay-membership="monthly">Pay monthly online</button>` : ""}${fees.annual ? `<button class="btn alt sm" data-pay-membership="annual">Pay annual online</button>` : ""}</div>
     <a class="btn alt sm" target="_blank" rel="noopener noreferrer" href="${WA}?text=${encodeURIComponent("Hello Sajilo, I want to take the provider membership. Name: " + S.user.name)}"><i data-lucide="message-circle"></i> Ask on WhatsApp</a>` : `<p class="muted" style="margin:0">Membership plans will be announced soon.</p>`}</section>
+    ${C.businessContactForm(me)}
     <section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">My photos</h2><p class="muted" style="margin:0 0 12px">Customers see your profile photo and up to 6 photos of your work on the Services page.</p>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">${me.profile_photo ? `<img src="${photoUrl(me.profile_photo)}" alt="Your profile photo" width="72" height="72" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : ""}<label class="btn alt sm" style="cursor:pointer"><i data-lucide="user-round"></i> ${me.profile_photo ? "Change" : "Add"} profile photo<input type="file" accept="image/png,image/jpeg,image/webp" data-ph="profile" hidden></label>
     <label class="btn alt sm" style="cursor:pointer"><i data-lucide="image-plus"></i> Add work photo<input type="file" accept="image/png,image/jpeg,image/webp" data-ph="work" hidden></label></div>
@@ -523,6 +558,7 @@ async function providerDash() {
   <div class="actions"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${b.latitude},${b.longitude}&travelmode=driving"><i data-lucide="navigation"></i> Get directions</a><a class="btn alt sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}"><i data-lucide="map"></i> Full map</a>
   ${b.status === "Approved" ? `<button class="btn gold sm" data-st="Accepted" data-id="${b.id}">Accept job</button>` : ""}${["Approved", "Accepted"].includes(b.status) ? `<button class="btn danger sm" data-st="Cancelled" data-id="${b.id}">Cancel job</button>` : ""}${b.status === "Accepted" ? (b.code_issued ? `<label class="sr" for="c${b.id}" style="position:absolute;left:-999px">Customer completion code</label><input class="code-in" id="c${b.id}" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="Customer code" autocomplete="off" style="width:140px"><button class="btn gold sm" data-st="Completed" data-id="${b.id}">Mark completed</button>` : `<small class="muted">Completion code not issued yet. Ask Sajilo admin.</small>`) : ""}</div>${reviewView(b)}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="briefcase"></i></div><h2>No assigned jobs</h2><p>Jobs assigned by the Sajilo admin appear here. Accept or cancel a booking, then mark accepted jobs complete.</p></div>`}</div></div>`);
     list.forEach((b) => { const el = $("#m" + b.id); if (!el) return; const m = L.map(el, { scrollWheelZoom: false }).setView([b.latitude, b.longitude], 15); L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(m); L.marker([b.latitude, b.longitude]).addTo(m); maps.push(m); });
+    C.bindBusinessContact(() => { sig = ""; return draw(false, true); });
     app.querySelectorAll("[data-pay-membership]").forEach((button) => button.onclick = () => {
       startRazorpayPayment("/payments/membership/order", { plan: button.dataset.payMembership }, async () => { sig = ""; await draw(false); });
     });
@@ -748,5 +784,9 @@ async function owner() {
   poll(async () => { if (location.pathname !== "/owner-admin" || busy || dirty || document.querySelector("dialog[open],form:focus-within,input:focus,select:focus,textarea:focus")) return; try { await fetchAll(); draw(); } catch (e) { toast(e.message); } });
 }
 
+const C = window.SajiloCustomer({
+  S, API, WA, $, app, esc, inr, fmt, priceLabel, catIco, api, toast, icons_, show, go, ensureRef, errBox, shrinkImg, waLink, reviewView,
+  isBusy: () => busy, setBusy: (v) => { busy = v; },
+});
 (async () => { try { await loadSession(); } catch (e) { toast(e.message); } route(); })();
 })();

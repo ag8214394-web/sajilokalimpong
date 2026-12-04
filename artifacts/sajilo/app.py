@@ -10,6 +10,7 @@ from server.marketplace import marketplace
 from server.owner import owner
 from server.payments import payments
 from server.whatsapp_webhook import whatsapp_webhook
+from server.customer import customer
 
 
 def create_app():
@@ -37,6 +38,14 @@ def create_app():
     app.register_blueprint(owner)
     app.register_blueprint(payments)
     app.register_blueprint(whatsapp_webhook)
+    app.register_blueprint(customer)
+
+    @app.cli.command("cleanup-customer-photos")
+    def cleanup_customer_photos():
+        """Retry expired-upload and replaced-image cleanup from durable queues."""
+        from server.customer_storage import cleanup
+        from server.database import get_db
+        cleanup(get_db(), limit=100)
 
     @app.errorhandler(APIError)
     def api_error(error):
@@ -95,6 +104,8 @@ def create_app():
     @app.get("/login")
     @app.get("/signup")
     @app.get("/dashboard")
+    @app.get("/profile")
+    @app.get("/favorites")
     @app.get("/provider/login")
     @app.get("/provider/register")
     @app.get("/provider/dashboard")
