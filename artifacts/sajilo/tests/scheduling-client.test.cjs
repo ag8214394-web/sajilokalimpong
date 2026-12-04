@@ -1,4 +1,4 @@
-/* Isolated GPS lifecycle regression tests: no browser, real GPS or network. */
+/* Isolated scheduling client regression tests: no browser, real GPS or network. */
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -124,4 +124,62 @@ test("a missing server confirmation cannot fabricate a live or successful update
   assert.equal(h.toasts.includes("Location shared with your customer."), false);
   assert.match(h.schedule.providerPanel({ id: 42, status: "Accepted" }), /server did not confirm/);
   assert.match(h.schedule.providerPanel({ id: 42, status: "Accepted" }), /Waiting for location/);
+});
+
+test("booking picker defaults to today, offers real time slots, and has no alert signup", async () => {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const apiCalls = [];
+  let response = {
+    date: today, available: true, reason: "", next_available_date: null,
+    slots: [{
+      id: 9, category_id: 3, provider_id: null, provider_name: null,
+      start_at: `${today}T05:30:00.000Z`, end_at: `${today}T06:30:00.000Z`,
+      remaining: 1, available: true, reason: "",
+    }],
+  };
+  const dateInput = { value: "" }, list = { innerHTML: "", isConnected: true, querySelectorAll: () => [] };
+  let chips = [];
+  const root = {
+    _html: "",
+    set innerHTML(html) {
+      this._html = html;
+      dateInput.value = html.match(/<input id="sdate"[^>]*value="([^"]*)"/)?.[1] || "";
+      chips = [...html.matchAll(/data-day="([^"]+)"/g)].map((match) => ({
+        dataset: { day: match[1] }, attributes: {},
+        setAttribute(name, value) { this.attributes[name] = value; },
+      }));
+    },
+    get innerHTML() { return this._html; },
+    querySelector(selector) { return selector === "#sdate" ? dateInput : selector === "#slotList" ? list : null; },
+    querySelectorAll(selector) { return selector === "[data-day]" ? chips : []; },
+  };
+  const doc = { hidden: false, addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; } };
+  const win = {
+    addEventListener() {},
+    SajiloI18n: { T: (text) => text, TM: (text) => text, orig: (text) => text, locale: () => "en-IN" },
+  };
+  const location = { pathname: "/book" };
+  const sandbox = { window: win, document: doc, location, console, Date, URLSearchParams };
+  vm.runInNewContext(code, sandbox);
+  const core = {
+    S: { user: { id: 7, role: "customer" } }, API: "/sajilo-api", app: {},
+    $: (selector, scope) => (scope || doc).querySelector(selector),
+    esc: String, fmt: String, api: async (url) => { apiCalls.push(url); return response; },
+    toast() {}, icons_() {}, show() {}, errBox: String, go() {},
+  };
+  const schedule = win.SajiloSchedule(core);
+  const picker = schedule.slotPicker(root, { getCat: () => "3", getProv: () => "", onChange() {} });
+
+  assert.equal(dateInput.value, today);
+  assert.equal(chips[0].attributes["aria-pressed"], "true");
+  await picker.refresh();
+  assert.match(apiCalls[0], new RegExp(`^/scheduling/slots\\?.*date=${today}`));
+  assert.match(list.innerHTML, /name="slot"/);
+  assert.doesNotMatch(list.innerHTML, /alert-offer|Turn on alert|alOffer/i);
+
+  response = { date: today, available: false, reason: "", next_available_date: null, slots: [] };
+  await picker.refresh();
+  assert.match(list.innerHTML, /No other published times are available/);
+  assert.doesNotMatch(list.innerHTML, /availability-alerts|alert-offer|Turn on alert/i);
+  assert.ok(apiCalls.every((url) => url.startsWith("/scheduling/slots?")));
 });
