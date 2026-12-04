@@ -8,7 +8,7 @@ Existing Flask/password/PostgreSQL app, root-mounted `/sajilo-api`; no new auth,
 - `POST /referrals/code` creates/returns same own code; response same as GET. Link generation allowed inactive, but clearly no new rewards while paused.
 - `GET /referrals/signup` public returns `{code,enabled,terms}` for session's pending referral; never a referrer's personal details.
 - Referral `/r/<code>` is a real server navigation, storing validated referral in session before redirect to `/signup`; link survives login wall. `GET /referrals/signup?code=<code>` supports SPA handling of a `?ref=` link, validates/stores the code.
-- Customer signup may send `referral_code` and `referral_consent:true`; explicit consent required to attach. Optional code field and current terms shown on signup only, no claiming after registration. Invalid/non-active claim gives clear error, user can remove it and sign up normally.
+- Customer signup sends `referral_code`, `referral_consent:true` and the currently reviewed `referral_program_id`; explicit consent and a matching version are required to attach. Optional code field and current terms shown on signup only, no claiming after registration. Invalid/non-active claim gives clear error, user can remove it and sign up normally.
 
 ## Owner
 - `/rewards-settings` private admin-only page, linked only to authenticated owner navigation/desk.
@@ -26,3 +26,15 @@ Existing Flask/password/PostgreSQL app, root-mounted `/sajilo-api`; no new auth,
 - Booking rows add `credit_paid_paise`, `credit_restored_paise`, `cash_paid_paise` (nullable for historical/offline records), `payment_refunded_paise`. Show honest gross, credits used/returned, cash recorded/refunded. Payment method `Credits` when entirely covered. Payment responses/owner online records add gross_paise/credit_paise.
 - Owner cannot edit a paid price or a price while credits reserved; cannot mark Credits/Razorpay unpaid. Cancelled credit-settled/restored bookings cannot be reopened (create new request).
 - No live charges, invitations or external WhatsApp sends in tests. In-app ledger only.
+
+## Operational and audit rules
+- Credits and allocations, issued grants and rule versions are append-only financial facts. Mutable redemption/referral status is a projection, not a replacement for those facts.
+- Reversal debt is repaid permanently using append-only settlement allocations and balanced `settle_in`/`settle_out` ledger entries. Repayment is not temporary netting against an unexpired positive lot: only genuine remaining credit expires, and expiry never reopens repaid principal.
+- The owner terms editor reads only `config.terms` (raw additional text); the generated full policy is shown separately, never copied back into the next rule version.
+- All quote cleanup, allocation, cancellation, qualification and callback writes serialize through the existing PostgreSQL booking advisory lock.
+- PostgreSQL bigint sums are cast back to integer paise before JSON/gateway requests; never pass Decimal money as JSON strings.
+- A checkout reserves credits for 15 minutes. Expired/failed reservations are released when that customer next reads Rewards or a quote/starts a payment. Reused live orders preserve their exact original amount. A late capture after release/replacement is flagged for owner review, never charged against a fresh balance.
+- Refund facts are signed-webhook only and persisted even if they arrive before the matching capture. They do not initiate a refund. Duplicate refund IDs cannot change amount or payment, and total processed refunds cannot exceed captured cash.
+- `/referrals/ledger?before=<own entry ID>` and `/referrals/invitations?before=<own invite ID>` return 50-row pages and `ledger_next`/`invitations_next`; cursors are ownership checked.
+- Public signup referral metadata also returns `program_id`; pending referral codes are stored only in the existing signed session. Registering without a code creates no claim.
+- Customer deletion revokes invite links, retires pending relationships and releases residual holds, while preserving non-contact financial facts and keyed phone/email replay tombstones. Financial data is never reassigned to a re-registered account.

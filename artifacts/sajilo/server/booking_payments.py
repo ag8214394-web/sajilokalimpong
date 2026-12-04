@@ -20,7 +20,7 @@ def booking_for_payment(db, bid):
         raise APIError("Sajilo must set the final booking price before payment.", 409)
     gross = paise(row["price"])
     if gross < 100:
-        raise APIError("No online payment is due below ₹1. Contact Sajilo if the amount is incorrect.", 409)
+        raise APIError("This booking has a ₹0 price or is below ₹1, so no online payment is due. Contact Sajilo if the amount is incorrect.", 409)
     return row, gross
 
 

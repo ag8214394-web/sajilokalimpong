@@ -417,8 +417,6 @@ def set_payment(booking_id):
         if db.execute("SELECT 1 FROM credit_redemptions WHERE booking_id=? AND status='reserved'", (booking_id,)).fetchone():
             raise APIError("Credits are reserved by an open checkout. Resolve that checkout first.", 409)
         cash = paise(row["price"]) if status == "Paid" and row["price"] is not None else None
-        if status == "Paid" and cash is None:
-            raise APIError("Set the final price before recording payment.", 409)
         if status == "Paid" and row["payment_status"] != "Paid" and db.execute("""
             SELECT 1 FROM payment_orders
             WHERE booking_id=? AND status IN ('creating','created') LIMIT 1

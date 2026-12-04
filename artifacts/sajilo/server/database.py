@@ -232,7 +232,7 @@ def provider_record(provider_id, private=False):
 BOOKING_SELECT = """
     SELECT b.*, c.name AS category_name, c.base_price AS category_price, u.name AS customer_name,
            COALESCE(p.name,b.provider_name_snapshot) AS provider_name,
-           COALESCE((SELECT SUM(r.amount_paise) FROM credit_redemptions r
+           COALESCE((SELECT SUM(r.amount_paise)::bigint FROM credit_redemptions r
                      WHERE r.booking_id=b.id AND r.status='reserved'),0) AS credit_reserved_paise
     FROM bookings b JOIN categories c ON c.id=b.category_id
     JOIN users u ON u.id=b.customer_id LEFT JOIN users p ON p.id=b.provider_id

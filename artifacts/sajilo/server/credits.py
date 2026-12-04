@@ -2,23 +2,24 @@
 
 Call mutations inside the caller's BEGIN IMMEDIATE transaction; never commit here.
 Reservations debit immediately. Spending a reservation is a zero-value audit event.
-Revocation can create debt, which offsets future credits even after original expiry.
+Revocation can create debt. Repayment permanently consumes source credit through
+paired immutable entries; expiry must never reopen an already repaid reversal.
 """
 import time
 import uuid
 from .security import APIError
 
 
-def entry(db, uid, grant, kind, amount, key, redemption=None, booking=None):
+def entry(db, uid, grant, kind, amount, key, redemption=None, booking=None, settlement=None):
     db.execute("""INSERT INTO credit_entries
-        (id,customer_id,grant_id,redemption_id,booking_id,kind,amount_paise,event_key,created_at)
-        VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (event_key) DO NOTHING""",
-        (uuid.uuid4().hex, uid, grant, redemption, booking, kind, amount, key, int(time.time())))
+        (id,customer_id,grant_id,redemption_id,booking_id,kind,amount_paise,event_key,created_at,settlement_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (event_key) DO NOTHING""",
+        (uuid.uuid4().hex, uid, grant, redemption, booking, kind, amount, key, int(time.time()), settlement))
 
 
 def lots(db, uid, excluding=None):
     return db.execute("""SELECT gr.*,
-        COALESCE(SUM(CASE WHEN e.kind='reserve' AND e.redemption_id=? THEN 0 ELSE e.amount_paise END),0) AS remaining
+        COALESCE(SUM(CASE WHEN e.kind='reserve' AND e.redemption_id=? THEN 0 ELSE e.amount_paise END),0)::bigint AS remaining
         FROM credit_grants gr LEFT JOIN credit_entries e ON e.grant_id=gr.id
         WHERE gr.customer_id=? GROUP BY gr.id ORDER BY gr.expires_at,gr.id""",
         (excluding, uid)).fetchall()
@@ -29,6 +30,33 @@ def balance(db, uid, excluding=None):
     rows = lots(db, uid, excluding)
     net = sum(min(0, r["remaining"]) if r["expires_at"] <= now else r["remaining"] for r in rows)
     return max(0, net), max(0, -net)
+
+
+def settle_debt(db, uid):
+    """Permanent FIFO settlement, under the caller's serialized transaction.
+
+    Each paired transfer closes negative principal on the debt lot, consuming
+    the same amount on an unexpired source. Only genuine source remainder expires.
+    """
+    now = int(time.time())
+    rows = lots(db, uid)
+    debts = [dict(r) for r in rows if r["remaining"] < 0]
+    sources = [dict(r) for r in rows if r["remaining"] > 0 and r["expires_at"] > now]
+    index = 0
+    for debt in debts:
+        while debt["remaining"] < 0 and index < len(sources):
+            source = sources[index]
+            amount = min(-debt["remaining"], source["remaining"])
+            sid = uuid.uuid4().hex
+            db.execute("""INSERT INTO credit_debt_settlements
+                (id,customer_id,debt_grant_id,source_grant_id,amount_paise,created_at)
+                VALUES (?,?,?,?,?,?)""", (sid, uid, debt["id"], source["id"], amount, now))
+            entry(db, uid, debt["id"], "settle_in", amount, "debt-in:" + sid, settlement=sid)
+            entry(db, uid, source["id"], "settle_out", -amount, "debt-out:" + sid, settlement=sid)
+            debt["remaining"] += amount
+            source["remaining"] -= amount
+            if not source["remaining"]:
+                index += 1
 
 
 def eligible_amount(db, uid, gross, rules, excluding=None):
@@ -82,6 +110,8 @@ def transition(db, rid, action):
     if action == "restore":
         db.execute("UPDATE bookings SET credit_restored_paise=credit_restored_paise+? WHERE id=?",
                    (row["amount_paise"], row["booking_id"]))
+    if action in ("restore", "release"):
+        settle_debt(db, row["customer_id"])
     return True
 
 
@@ -98,6 +128,7 @@ def expire_reservations(db, uid):
         AND (o.created_at<? OR o.status='failed')""", (uid, int(time.time()) - 900)).fetchall():
         transition(db, row["id"], "release")
         db.execute("UPDATE payment_orders SET status='failed' WHERE id=? AND status IN ('creating','created')", (row["order_id"],))
+    settle_debt(db, uid)
 
 
 def restore_booking(db, bid):
@@ -114,3 +145,4 @@ def revoke(db, grant):
         release_open(db, row["booking_id"])
     entry(db, grant["customer_id"], grant["id"], "revoke", -grant["amount_paise"],
           "revoke:" + grant["id"])
+    settle_debt(db, grant["customer_id"])

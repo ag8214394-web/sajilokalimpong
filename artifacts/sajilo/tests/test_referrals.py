@@ -21,8 +21,15 @@ from server.referrals import paise
 class ReferralTests(unittest.TestCase):
     setUp = fixtures.OwnerProviderTests.setUp
     drop_schema = staticmethod(fixtures.OwnerProviderTests.drop_schema)
-    post = fixtures.OwnerProviderTests.post
-    add_booking = fixtures.OwnerProviderTests.add_booking
+    def post(self, **changes):
+        return fixtures.OwnerProviderTests.post(self, email=uuid.uuid4().hex + "@example.test",
+            mobile="99" + str(uuid.uuid4().int % 100000000).zfill(8), **changes)
+
+    def add_booking(self, provider_id, customer_id, booking_status="Approved"):
+        bid = fixtures.OwnerProviderTests.add_booking(self, provider_id, customer_id, booking_status)
+        with database.connect() as db:
+            db.execute("UPDATE bookings SET price=500 WHERE id=?", (bid,))
+        return bid
 
     RULES = dict(enabled=True, policy_ack=True, reward_paise=10000, milestone="completed_paid",
                  expiry_days=30, max_referrals=50, earning_cap_paise=1000000,
@@ -43,10 +50,11 @@ class ReferralTests(unittest.TestCase):
 
     def account(self):
         key = uuid.uuid4().hex[:12]
+        mobile = "97" + str(uuid.uuid4().int % 100000000).zfill(8)
         with database.connect() as db:
             uid = db.execute("""INSERT INTO users(name,email,mobile,phone_key,password_hash,role,status)
-                VALUES (?,?,'9876543211',?,'x','customer','approved')""",
-                (key, key + "@example.test", key)).lastrowid
+                VALUES (?,?,?,?,'x','customer','approved')""",
+                (key, key + "@example.test", mobile, "91" + mobile)).lastrowid
         return uid, self.session(uid)
 
     def invite(self, referrer):
@@ -63,6 +71,9 @@ class ReferralTests(unittest.TestCase):
                     mobile=mobile, password="SyntheticCustomerOnly123!", role="customer",
                     referral_code=code, referral_program_id=info["program_id"], referral_consent=True)
         r = client.post("/sajilo-api/auth/register", json={**data, **changes}, headers={"X-CSRF-Token": csrf})
+        if r.status_code == 201:
+            with client.session_transaction() as session:
+                session["csrf"] = "test-csrf"
         return r, client, data
 
     @staticmethod
@@ -120,7 +131,7 @@ class ReferralTests(unittest.TestCase):
         return bid, friend, order, payment
 
     def own_booking(self, uid, price):
-        bid = self.add_booking(None, uid, "Approved")
+        bid = self.add_booking(self.post().json["id"], uid, "Approved")
         with database.connect() as db:
             db.execute("UPDATE bookings SET price=? WHERE id=?", (price, bid))
         return bid
@@ -153,7 +164,7 @@ class ReferralTests(unittest.TestCase):
         self.assertEqual(visitor.get("/services").headers["Location"], "/login")
         self.assertEqual(self.join(code, referral_consent=False)[0].status_code, 400)
         self.assertEqual(self.join(code, referral_program_id="old")[0].status_code, 409)
-        self.assertIn(self.join(code, mobile="9876543211")[0].status_code, (400, 409))
+        self.assertIn(self.join(code, mobile=user.get("/sajilo-api/session").json["user"]["mobile"])[0].status_code, (400, 409))
         r, friend, data = self.join(code)
         self.assertEqual(r.status_code, 201, r.json)
         fid = r.json["user"]["id"]
@@ -248,6 +259,9 @@ class ReferralTests(unittest.TestCase):
                 patch("server.payments._gateway_request", side_effect=AssertionError("No zero gateway order")):
             r = user.post(f"/sajilo-api/payments/bookings/{bid}/order", json={"use_credits": True}, headers=self.headers)
         self.assertTrue(r.json["zero_cash"])
+        # Schema applications must preserve existing Credits-settled rows and audit facts.
+        with database.connect() as db:
+            db._conn.execute(database.SCHEMA_FILE.read_text())
         self.assertEqual(self.order(user, bid).status_code, 409)
         self.assertEqual(user.get("/sajilo-api/referrals").json["balance_paise"], 0)
         self.assertEqual(self.client.post(f"/sajilo-api/owner/bookings/{bid}/payment",
@@ -339,6 +353,65 @@ class ReferralTests(unittest.TestCase):
         self.assertEqual(user.get("/sajilo-api/referrals").json["balance_paise"], 10000)
         user.post(f"/sajilo-api/bookings/{bid}/cancel", json={}, headers=self.headers)
         self.assertEqual(user.get("/sajilo-api/referrals").json["balance_paise"], 10000)
+
+    def test_repaid_reversal_debt_stays_closed_after_replacement_credit_expires(self):
+        self.config()
+        uid, user = self.account()
+        _bid, _friend, _order, payment = self.reward(user, online=True)
+        spent = self.own_booking(uid, 100)
+        self.assertTrue(self.order(user, spent).json["zero_cash"])
+        self.assertEqual(self.refund(payment, 100).status_code, 200)
+        self.assertEqual(user.get("/sajilo-api/referrals").json["debt_paise"], 10000)
+        self.config(expiry_days=1)
+        self.reward(user)
+        info = user.get("/sajilo-api/referrals").json
+        self.assertEqual((info["balance_paise"], info["debt_paise"]), (0, 0))
+        with patch("server.credits.time.time", return_value=time.time() + 2 * 86400):
+            with database.connect() as db:
+                self.assertEqual(credits.balance(db, uid), (0, 0))
+        # A later earning is not charged for that same historical reversal again.
+        self.config(reward_paise=7000)
+        self.reward(user)
+        self.assertEqual(user.get("/sajilo-api/referrals").json["balance_paise"], 7000)
+        with database.connect() as db:
+            settlements = db.execute("SELECT * FROM credit_debt_settlements WHERE customer_id=?", (uid,)).fetchall()
+            self.assertEqual(len(settlements), 1)
+            sid = settlements[0]["id"]
+            pair = db.execute("SELECT kind,amount_paise FROM credit_entries WHERE settlement_id=?", (sid,)).fetchall()
+            self.assertEqual({(r["kind"], r["amount_paise"]) for r in pair}, {("settle_in", 10000), ("settle_out", -10000)})
+        with self.assertRaises(Exception):
+            with database.connect() as db:
+                db.execute("DELETE FROM credit_debt_settlements WHERE id=?", (sid,))
+
+    def test_partial_debt_repayment_expiry_and_spend_restore_preserve_principal(self):
+        self.config()
+        uid, user = self.account()
+        _bid, _friend, _order, payment = self.reward(user, online=True)
+        self.assertTrue(self.order(user, self.own_booking(uid, 100)).json["zero_cash"])
+        self.assertEqual(self.refund(payment, 100).status_code, 200)
+        self.config(reward_paise=4000, expiry_days=1)
+        self.reward(user)
+        with patch("server.credits.time.time", return_value=time.time() + 2 * 86400):
+            with database.connect() as db:
+                self.assertEqual(credits.balance(db, uid), (0, 6000))
+        self.config(reward_paise=9000, expiry_days=30)
+        self.reward(user)
+        self.assertEqual(user.get("/sajilo-api/referrals").json["balance_paise"], 3000)
+        spend = self.own_booking(uid, 20)
+        self.assertTrue(self.order(user, spend).json["zero_cash"])
+        self.assertEqual(user.get("/sajilo-api/referrals").json["balance_paise"], 1000)
+        self.assertEqual(user.post(f"/sajilo-api/bookings/{spend}/cancel", json={}, headers=self.headers).status_code, 200)
+        self.assertEqual(user.get("/sajilo-api/referrals").json["balance_paise"], 3000)
+        # Returned, genuinely unspent remainder keeps its original expiry.
+        with patch("server.credits.time.time", return_value=time.time() + 31 * 86400):
+            with database.connect() as db:
+                self.assertEqual(credits.balance(db, uid), (0, 0))
+                db.execute("BEGIN IMMEDIATE")
+                credits.restore_booking(db, spend)  # duplicate restore must not mint money
+                credits.settle_debt(db, uid)  # repeated normalization must remain idempotent
+                self.assertEqual(credits.balance(db, uid), (0, 0))
+        with database.connect() as db:
+            self.assertEqual(db.execute("SELECT SUM(amount_paise) FROM credit_debt_settlements WHERE customer_id=?", (uid,)).fetchone()[0], 10000)
 
     def test_refund_before_capture_is_retained_and_prevents_reward_issuance(self):
         self.config()

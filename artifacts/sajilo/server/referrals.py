@@ -140,6 +140,8 @@ def process_event(db, bid):
             return
         amount = booking["cash_paid_paise"]
         if amount is None:  # Existing offline payment path.
+            if booking["price"] is None:
+                return
             amount = paise(booking["price"])
     else:
         if booking["price"] is None:
@@ -159,6 +161,7 @@ def process_event(db, bid):
     db.execute("INSERT INTO credit_grants VALUES (?,?,?,?,?,?)",
         (gid, ref["referrer_id"], ref["id"], rules["reward_paise"], now + rules["expiry_days"] * 86400, now))
     credits.entry(db, ref["referrer_id"], gid, "issue", rules["reward_paise"], "issue:" + ref["id"], booking=bid)
+    credits.settle_debt(db, ref["referrer_id"])
     db.execute("UPDATE referrals SET status='credited',qualifying_booking_id=? WHERE id=?", (bid, ref["id"]))
 
 
@@ -190,6 +193,13 @@ def page(db, kind, uid, before=None):
         fields += """,(SELECT (rules::jsonb->>'reward_paise')::bigint FROM referral_programs WHERE id=referrals.program_id) AS reward_paise,
             (SELECT expires_at FROM credit_grants WHERE referral_id=referrals.id) AS expires_at"""
     rows = [dict(r) for r in db.execute(f"SELECT {fields} FROM {table} WHERE {column}=?{clause} ORDER BY created_at DESC,id DESC LIMIT 51", args)]
+    for row in rows:
+        row.pop("qualifying_booking_id", None)
+        if row.get("kind") in ("issue", "revoke"):
+            row.pop("booking_id", None)
+        if row.get("kind") in ("settle_in", "settle_out"):
+            row["description"] = ("Reversed reward debt repaid" if row["kind"] == "settle_in"
+                                  else "Credits used to repay reversed reward")
     more = rows[49]["id"] if len(rows) > 50 else None
     return rows[:50], more
 
@@ -203,7 +213,7 @@ def customer_response(db):
     reserved = db.execute("SELECT COALESCE(SUM(amount_paise),0) FROM credit_redemptions WHERE customer_id=? AND status='reserved'", (g.user["id"],)).fetchone()[0]
     return dict(enabled=enabled, config=rules, terms=terms(rules), code=code["code"] if code else None,
         invite_path="/r/" + code["code"] if code else None, balance_paise=amount, debt_paise=debt,
-        reserved_paise=reserved, invitations=invited, invitations_next=invite_next, ledger=ledger, ledger_next=next_id)
+        reserved_paise=int(reserved), invitations=invited, invitations_next=invite_next, ledger=ledger, ledger_next=next_id)
 
 
 @referrals.get("/r/<code>")
@@ -267,6 +277,7 @@ def owner_rules():
         COALESCE(-SUM(CASE WHEN kind='revoke' THEN amount_paise ELSE 0 END),0) AS revoked_paise FROM credit_entries""").fetchone())
     for status, name in (("reserved", "reserved_paise"), ("spent", "spent_paise")):
         totals[name] = db.execute("SELECT COALESCE(SUM(amount_paise),0) FROM credit_redemptions WHERE status=?", (status,)).fetchone()[0]
+    totals = {key: int(value) for key, value in totals.items()}
     recent = [dict(r) for r in db.execute("SELECT id,customer_id,kind,amount_paise,booking_id,created_at FROM credit_entries ORDER BY created_at DESC,id DESC LIMIT 100")]
     return jsonify(enabled=enabled, config=rules, terms=terms(rules), summary=totals, recent=recent)
 

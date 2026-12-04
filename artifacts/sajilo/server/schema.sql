@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     feedback TEXT,
     feedback_at TEXT,
     payment_status TEXT NOT NULL DEFAULT 'Unpaid' CHECK(payment_status IN ('Unpaid','Paid')),
-    payment_method TEXT CHECK(payment_method IN ('Cash','UPI','Other','Razorpay')),
+    payment_method TEXT CHECK(payment_method IN ('Cash','UPI','Other','Razorpay','Credits')),
     paid_at TEXT,
     commission_percent DOUBLE PRECISION,
     status TEXT NOT NULL DEFAULT 'Pending'
@@ -101,7 +101,7 @@ CREATE TABLE IF NOT EXISTS provider_memberships (
 CREATE INDEX IF NOT EXISTS provider_memberships_user_idx ON provider_memberships(user_id,expires_on);
 ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_payment_method_check;
 ALTER TABLE bookings ADD CONSTRAINT bookings_payment_method_check
-    CHECK(payment_method IS NULL OR payment_method IN ('Cash','UPI','Other','Razorpay'));
+    CHECK(payment_method IS NULL OR payment_method IN ('Cash','UPI','Other','Razorpay','Credits'));
 ALTER TABLE provider_memberships DROP CONSTRAINT IF EXISTS provider_memberships_method_check;
 ALTER TABLE provider_memberships ADD CONSTRAINT provider_memberships_method_check
     CHECK(method IN ('Cash','UPI','Other','Razorpay'));
@@ -289,6 +289,15 @@ CREATE TABLE IF NOT EXISTS credit_grants (
     created_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS credit_grants_customer_idx ON credit_grants(customer_id,expires_at);
+CREATE TABLE IF NOT EXISTS credit_debt_settlements (
+    id TEXT PRIMARY KEY,
+    customer_id INTEGER NOT NULL REFERENCES users(id),
+    debt_grant_id TEXT NOT NULL REFERENCES credit_grants(id),
+    source_grant_id TEXT NOT NULL REFERENCES credit_grants(id),
+    amount_paise BIGINT NOT NULL CHECK(amount_paise>0),
+    created_at BIGINT NOT NULL,
+    CHECK(debt_grant_id<>source_grant_id)
+);
 CREATE TABLE IF NOT EXISTS credit_redemptions (
     id TEXT PRIMARY KEY,
     booking_id INTEGER NOT NULL REFERENCES bookings(id),
@@ -313,13 +322,18 @@ CREATE TABLE IF NOT EXISTS credit_entries (
     grant_id TEXT NOT NULL REFERENCES credit_grants(id),
     redemption_id TEXT REFERENCES credit_redemptions(id),
     booking_id INTEGER REFERENCES bookings(id),
-    kind TEXT NOT NULL CHECK(kind IN ('issue','reserve','release','spend','revoke','restore')),
+    settlement_id TEXT REFERENCES credit_debt_settlements(id),
+    kind TEXT NOT NULL CHECK(kind IN ('issue','reserve','release','spend','revoke','restore','settle_in','settle_out')),
     amount_paise BIGINT NOT NULL,
     event_key TEXT NOT NULL UNIQUE,
     created_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS credit_entries_customer_idx ON credit_entries(customer_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS credit_entries_grant_idx ON credit_entries(grant_id);
+ALTER TABLE credit_entries ADD COLUMN IF NOT EXISTS settlement_id TEXT REFERENCES credit_debt_settlements(id);
+ALTER TABLE credit_entries DROP CONSTRAINT IF EXISTS credit_entries_kind_check;
+ALTER TABLE credit_entries ADD CONSTRAINT credit_entries_kind_check
+    CHECK(kind IN ('issue','reserve','release','spend','revoke','restore','settle_in','settle_out'));
 CREATE OR REPLACE FUNCTION reject_credit_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'Credit and referral money facts are append-only'; END; $$;
 DROP TRIGGER IF EXISTS credit_entries_immutable ON credit_entries;
@@ -327,6 +341,9 @@ CREATE TRIGGER credit_entries_immutable BEFORE UPDATE OR DELETE ON credit_entrie
     FOR EACH ROW EXECUTE FUNCTION reject_credit_mutation();
 DROP TRIGGER IF EXISTS credit_grants_immutable ON credit_grants;
 CREATE TRIGGER credit_grants_immutable BEFORE UPDATE OR DELETE ON credit_grants
+    FOR EACH ROW EXECUTE FUNCTION reject_credit_mutation();
+DROP TRIGGER IF EXISTS credit_debt_settlements_immutable ON credit_debt_settlements;
+CREATE TRIGGER credit_debt_settlements_immutable BEFORE UPDATE OR DELETE ON credit_debt_settlements
     FOR EACH ROW EXECUTE FUNCTION reject_credit_mutation();
 DROP TRIGGER IF EXISTS referral_programs_immutable ON referral_programs;
 CREATE TRIGGER referral_programs_immutable BEFORE UPDATE OR DELETE ON referral_programs

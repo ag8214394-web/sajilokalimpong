@@ -2,3 +2,5 @@
 - [Sajilo database](sajilo-database.md) — PostgreSQL via wrapper; schema.sql applied to dev, Publish migrates prod.
 - [WhatsApp OTP and notifications](whatsapp-otp.md) — connector proxy via raw HTTP; test number limits; templates pending.
 - [Scheduling rollout](scheduling-rollout.md) — publish real working capacity before requiring slots from older booking clients.
+- [Integer money boundaries](money-aggregates.md) — bigint sums become Decimal; preserve integer paise across Flask responses and Razorpay requests.
+- [Credit debt and expiry](credit-debt-expiry.md) — debt repayment must be permanent; replacement-credit expiry cannot reopen repaid reversals.

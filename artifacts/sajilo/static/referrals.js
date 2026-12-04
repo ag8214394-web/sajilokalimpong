@@ -16,6 +16,7 @@ window.SajiloReferrals = function (core) {
   const MILESTONES = { completed: "Booking completed", completed_paid: "Booking completed and paid" };
   const STATUS_LABEL = { pending: "Pending", credited: "Credited", reversed: "Reversed", ineligible: "Not eligible", expired: "Expired" };
   const cap = (s) => String(s || "").replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  function ownerTerms(data) { return typeof data?.config?.terms === "string" ? data.config.terms : ""; }
 
   function leave() {
     if (payDlg) { const d = payDlg; payDlg = null; if (d.open) d.close(); d.remove(); }
@@ -292,7 +293,8 @@ window.SajiloReferrals = function (core) {
         <div class="field"><label for="rf_milestone">Reward is earned when</label><select id="rf_milestone" name="milestone" required><option value="" ${c.milestone ? "" : "selected"}>Choose a milestone</option><option value="completed" ${c.milestone === "completed" ? "selected" : ""}>Friend's booking is completed (minimum checked on gross price)</option><option value="completed_paid" ${c.milestone === "completed_paid" ? "selected" : ""}>Friend's booking is completed and paid (minimum checked on cash paid minus refunds)</option></select></div>
         <fieldset class="rw-fs"><legend>Earning</legend><div class="row2">${F.slice(0, 5).map(field).join("")}</div></fieldset>
         <fieldset class="rw-fs"><legend>Using credits at checkout</legend><div class="row2">${F.slice(5).map(field).join("")}</div></fieldset>
-        <div class="field"><div class="bk-top"><label for="rf_terms">Published terms</label><button class="btn alt sm" type="button" id="rwoStd"><i data-lucide="file-text"></i> Insert standard terms</button></div><textarea id="rf_terms" name="terms" rows="9" minlength="20" maxlength="5000" required>${esc(d.terms || "")}</textarea><small class="muted" id="rwoCount"></small></div>
+        <div class="field"><div class="bk-top"><label for="rf_terms">Additional owner terms</label><button class="btn alt sm" type="button" id="rwoStd"><i data-lucide="file-text"></i> Insert standard terms</button></div><textarea id="rf_terms" name="terms" rows="9" minlength="20" maxlength="5000" required>${esc(ownerTerms(d))}</textarea><small class="muted" id="rwoCount"></small></div>
+        ${d.config ? `<div><h3 style="font-size:1rem">Currently published policy</h3>${termsBlock(d.terms)}</div>` : ""}
         <label class="consent" for="rf_enabled"><input id="rf_enabled" type="checkbox" ${d.enabled ? "checked" : ""}><span><strong>Accept new referrals</strong> with these rules once saved.</span></label>
         <label class="consent" for="rf_ack"><input id="rf_ack" type="checkbox"><span>I confirm these terms match what Sajilo will honour: credits only, no cash withdrawal or transfer, no signup bonus, lifetime limits, no retroactive awards, and no automatic cash refunds.</span></label>
         <button class="btn" type="submit">Publish new version</button></form>
