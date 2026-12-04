@@ -377,3 +377,10 @@ html:lang(en) .lang-only{display:none}
 .em-main .em-card h2{font-family:Fraunces,"Noto Serif Devanagari",serif}
 .rw-sys{border-left:3px solid var(--gold);padding-left:12px;margin-top:10px}
 .rw-owner-terms{margin-top:10px}
+.slot-option{display:flex;align-items:flex-start;gap:10px;background:#fff;border:2px solid var(--ink);border-radius:12px;padding:11px 13px;margin:8px 0;cursor:pointer}
+.slot-option:has(input:checked){background:var(--gold-l);box-shadow:3px 3px 0 var(--ink)}
+.slot-option input{width:auto;margin:4px 0 0;accent-color:var(--red)}
+.slot-option small{display:block;color:var(--muted);margin-top:3px}
+.slot-option:focus-within{outline:3px solid var(--gold);outline-offset:2px}
+#provider-id-consent,#provider-resubmit-consent{accent-color:var(--red);width:auto;min-width:18px}
+.check-row{display:flex;align-items:flex-start;gap:10px;margin:12px 0 16px;font-weight:600}

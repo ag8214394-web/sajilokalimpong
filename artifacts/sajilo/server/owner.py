@@ -193,8 +193,28 @@ def online_payments():
 @owner.get("/providers")
 @require_role("admin")
 def providers():
-    rows = get_db().execute("SELECT id FROM users WHERE role='provider' ORDER BY id DESC").fetchall()
-    return jsonify([provider_record(row["id"], private=True) for row in rows])
+    db = get_db()
+    rows = db.execute("SELECT id FROM users WHERE role='provider' ORDER BY id DESC").fetchall()
+    result = []
+    for row in rows:
+        provider = provider_record(row["id"], private=True)
+        application = db.execute("""SELECT a.status AS application_status,a.review_reason,
+                d.status AS document_status,d.document_type,d.size_bytes,d.uploaded_at,d.delete_after,d.review_reason AS document_review_reason
+            FROM provider_applications a LEFT JOIN provider_identity_documents d ON d.application_id=a.id
+            WHERE a.user_id=?""", (row["id"],)).fetchone()
+        if application:
+            provider["application_status"] = application["application_status"]
+            provider["application_review_reason"] = application["review_reason"]
+            provider["identity_document"] = {
+                "status": application["document_status"], "type": application["document_type"],
+                "size_bytes": application["size_bytes"], "uploaded_at": application["uploaded_at"],
+                "delete_after": application["delete_after"], "review_reason": application["document_review_reason"],
+            } if application["document_status"] else None
+        else:
+            provider["application_status"] = None
+            provider["identity_document"] = None
+        result.append(provider)
+    return jsonify(result)
 
 
 @owner.patch("/providers/<int:provider_id>")
@@ -209,12 +229,27 @@ def update_provider(provider_id):
         if not provider_record(provider_id):
             raise APIError("Provider not found.", 404)
         refresh_alerts(db, notify=False)
+        application = db.execute("""SELECT a.id,a.status,d.status AS document_status FROM provider_applications a
+            LEFT JOIN provider_identity_documents d ON d.application_id=a.id WHERE a.user_id=? FOR UPDATE OF a""",
+                                 (provider_id,)).fetchone()
+        if application and status == "approved" and (
+            application["status"] != "submitted" or application["document_status"] != "verified"
+        ):
+            raise APIError("Review the applicant's private ID document before approving this provider.", 409)
+        if application and status == "rejected" and application["status"] not in ("rejected", "approved"):
+            raise APIError("Use the private ID review controls to reject this provider application with a reason.", 409)
         if status == "rejected" and db.execute(
             "SELECT 1 FROM bookings WHERE provider_id=? AND status IN ('Approved','Accepted')", (provider_id,)
         ).fetchone():
             raise APIError("Reassign or cancel this provider's active bookings before rejecting them.", 409)
         db.execute("UPDATE users SET status=?,auth_version=auth_version+1 WHERE id=? AND role='provider'",
                    (status, provider_id))
+        if application and status == "approved":
+            db.execute("UPDATE provider_applications SET status='approved' WHERE id=?", (application["id"],))
+            db.execute("UPDATE provider_identity_documents SET delete_after=? WHERE application_id=? AND status='verified'",
+                       (int(time.time()) + 90 * 24 * 60 * 60, application["id"]))
+        elif application and status == "rejected" and application["status"] == "approved":
+            db.execute("UPDATE provider_applications SET status='rejected' WHERE id=?", (application["id"],))
         refresh_alerts(db)
     return jsonify(provider_record(provider_id, private=True))
 
@@ -237,6 +272,11 @@ def delete_provider(provider_id):
         if active:
             raise APIError("Reassign or cancel this provider's active bookings before deleting them.", 409)
         refresh_alerts(db, notify=False)
+        from .provider_storage import queue_delete
+        for document in db.execute("SELECT object_path FROM provider_identity_documents WHERE user_id=?", (provider_id,)).fetchall():
+            queue_delete(db, document["object_path"])
+        for upload in db.execute("SELECT object_path,expires_at FROM provider_application_uploads WHERE user_id=?", (provider_id,)).fetchall():
+            queue_delete(db, upload["object_path"], upload["expires_at"])
 
         # Keep attribution on old booking records while removing the provider account.
         db.execute("""

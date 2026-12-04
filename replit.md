@@ -12,6 +12,7 @@ A local service marketplace with customer bookings, owner-approved providers, an
 - Unauthenticated visitors must sign in or create an account before viewing the marketplace, service pricing, provider profiles or photos. Successful customer/provider login opens that role's dashboard.
 - Providers apply separately and may sign in only after owner approval.
 - Government-ID proof is required only for provider applications. Customers must not be asked to upload identity documents.
+- Provider ID uploads accept masked Aadhaar or another government ID only; never collect Aadhaar numbers in a form, Aadhaar OTPs, biometrics, OCR output, or claim government/background verification. Keep files in private App Storage, expose retrieval only to the owner/admin with access logging, and disclose the 90-day review retention and 24-hour incomplete-draft cleanup.
 - Owner portal is `/owner-admin`, never linked from public navigation.
 - Initial owner username is `admin`; the user requested the default password `ChangeMe123`. It must be replaced at first login before any management access.
 - Leaflet/OpenStreetMap for interactive pins, Google Maps links for live provider navigation; no API key required.

@@ -27,7 +27,13 @@ Endpoints:
 - Public GET `/provider/application-categories` → minimal `{id,name}` choices for provider registration only; never expose prices/descriptions here.
 - Authenticated GET `/providers?city=&category_id=&q=` → approved Provider[].
 - Authenticated GET `/locations` → string[] (`Kalimpong, West Bengal, India`); show this full Indian location in search, booking and provider registration defaults. Permit custom city input too. Searching this default also matches existing providers whose city was saved as just `Kalimpong`.
-- POST `/auth/register` `{name,email,mobile,password,role:"customer"|"provider",city?,category_id?,experience?,bio?}` → `{user,message}`. Customer logged in automatically. Provider remains logged out with pending approval message; show application submitted screen.
+- POST `/auth/register` `{name,email,mobile,password,role:"customer"}` → `{user,message}`. Customer logged in automatically. Public provider signup through this endpoint is rejected; provider applicants use the private-ID application flow below and remain logged out until approved.
+- POST `/provider-applications` `{name,email,mobile,password,category_id,city,experience,bio,identity_consent:true}` → `{application_token,status:"draft"}`. Required explicit consent; draft details are deleted after 24 hours if not submitted.
+- POST `/provider-applications/upload-url` `{application_token,size,content_type,document_type,identity_consent:true}` → short-lived signed `upload_url` and `upload_id`. PDF/JPEG/PNG, max 5 MB; applicant uploads directly to private storage.
+- POST `/provider-applications/submit` `{application_token,upload_id}` → submitted status after server-side size/signature validation. POST `/provider-applications/status` returns only that applicant's status/review note and safe document metadata; POST `/provider-applications/withdraw` withdraws an undecided application and queues private-file deletion.
+- GET `/customer/bookings/{id}/reschedule-slots?date=YYYY-MM-DD` → real available future slots in Asia/Kolkata, scoped to the existing service/provider and excluding the booking's own reservation.
+- POST `/customer/bookings/{id}/reschedule` `{slot_id}` → updates the existing booking atomically and records schedule history. Only the owning customer may change a future Pending/Approved job. A successful change returns to Pending owner review; reference, price, payment and credits stay intact. Accepted/dispatched, completed and cancelled bookings are not self-reschedulable.
+- GET `/bookings/{id}/schedule-history` → authorized customer, assigned provider, or admin schedule changes.
 - POST `/auth/login` `{email,password,role:"customer"|"provider"}` → `{user}`. Pending/rejected providers receive 403 with explicit reason.
 - POST `/auth/logout` `{}` → `{message}`.
 - GET `/bookings` → role-scoped Booking[].
@@ -40,12 +46,14 @@ Endpoints:
 - POST `/owner/customers` `{name,mobile,email?}` → `{id,name,reset_code,expires_in_minutes,message}`. Creates an approved customer with an unusable random initial password and a one-time reset code for the admin to share privately.
 - DELETE `/owner/customers/{id}` → `{message}`. Admin only. Disables the customer's login, removes account contact data and personal details from bookings, and retains anonymized booking/payment amounts and statuses. Returns 409 until Pending, Approved or Accepted bookings and active Razorpay checkouts are resolved.
 - GET `/owner/providers` → Provider[] (all statuses with email/mobile).
+- GET `/owner/providers/{id}/identity-document` → private no-store attachment, admin only; each view is logged.
+- POST `/owner/providers/{id}/identity-review` `{decision:"verified"|"needs_resubmission"|"rejected",reason}` → owner-only manual evidence review. “verified” means only reviewed by Sajilo, not government or background verification; reason is required and must not contain ID numbers.
 - GET `/owner/payments` → latest 100 Razorpay checkout records (admin only), including kind, booking or membership reference, rupee amount, status, and Razorpay order/payment IDs.
 - GET `/owner/whatsapp-delivery` (admin only) → `{webhook_credentials_configured:boolean,last_status_received_at:number|null,messages:Array<{id,booking_reference,recipient_suffix,template_name,status,error_code,error_message,created_at,updated_at,source}>}`. Shows recent message events in Owner Desk Settings. “Accepted” is not proof of delivery.
 - GET `/whatsapp/webhook?hub.mode=subscribe&hub.verify_token=...&hub.challenge=...` → the challenge as plain text, only when the secure verification token matches.
 - POST `/whatsapp/webhook` → `{received:true}` only after `X-Hub-Signature-256` validates against the Meta app secret. Records sent/delivered/read/failed callbacks only for the configured WhatsApp sender and optional WABA.
 - PATCH `/owner/providers/{id}` `{status:"approved"|"rejected"}` → Provider.
-- DELETE `/owner/providers/{id}` → `{message}`. Admin only. Permanently removes the provider login, profile, photos and membership records, while retaining booking history and the provider's historical name. Returns 409 while Approved or Accepted bookings remain assigned; reassign or cancel them first.
+- DELETE `/owner/providers/{id}` → `{message}`. Admin only. Permanently removes the provider login, profile, photos, membership and ID review records; private ID files are queued for deletion. Booking history and the provider's historical name are retained. Returns 409 while Approved or Accepted bookings remain assigned; reassign or cancel them first.
 - POST `/payments/bookings/{id}/order` `{}` → server-priced Razorpay Checkout order. Customer must own an Approved, Accepted or Completed booking whose final price is explicitly set and still unpaid.
 - POST `/payments/membership/order` `{plan:"monthly"|"annual"}` → Razorpay Checkout order using the current owner-configured membership fee. Approved provider only.
 - POST `/payments/verify` `{payment_ref,razorpay_order_id,razorpay_payment_id,razorpay_signature}` → verifies the signature against the stored order and confirms captured INR payment with Razorpay before marking the booking paid or activating membership.

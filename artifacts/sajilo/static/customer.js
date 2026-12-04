@@ -3,7 +3,7 @@
    with its shared helpers and receives the functions below. */
 window.SajiloCustomer = function (core) {
   const I = window.SajiloI18n, T = I.T, TM = I.TM, orig = I.orig;
-  const { S, WA, $, app, esc, inr, fmt, priceLabel, catIco, api, toast, icons_, show, go, ensureRef, errBox, shrinkImg, waLink, reviewView } = core;
+  const { S, WA, $, app, esc, inr, fmt, priceLabel, catIco, api, toast, icons_, show, go, ensureRef, errBox, shrinkImg, waLink, reviewView, refreshDashboard } = core;
   const MAX_PHOTO = 1024 * 1024, MAX_SOURCE = 15 * 1024 * 1024;
   const CURRENT = ["Pending", "Approved", "Accepted"], PAST = ["Completed", "Cancelled"];
   const STATUSES = CURRENT.concat(PAST);
@@ -140,9 +140,65 @@ window.SajiloCustomer = function (core) {
     if (s) s.onchange = () => { hist.status = s.value; applyHist(); };
     const r = $("#histReset"); if (r) r.onclick = () => { hist.view = "all"; hist.status = ""; hist.q = ""; if (q) q.value = ""; if (s) s.value = ""; applyHist(); };
     app.querySelectorAll("[data-detail]").forEach((b) => b.onclick = () => openDetail(b.dataset.detail));
+    app.querySelectorAll("[data-reschedule]").forEach((b) => b.onclick = () => openReschedule(b.dataset.reschedule, b.dataset.date));
     applyHist();
   }
-  const histActions = (b) => `<div class="actions"><button type="button" class="btn alt sm" data-detail="${b.id}"><i data-lucide="file-text"></i> ${T("Full details")}</button><a class="btn alt sm" href="/book?reorder_id=${b.id}" data-link><i data-lucide="repeat"></i> ${T("Book again")}</a></div>`;
+  const canReschedule = (b) => ["Pending", "Approved"].includes(b.status) && new Date(b.scheduled_at).getTime() > Date.now();
+  const dayInKolkata = (v) => {
+    const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(v));
+    const part = (type) => parts.find((item) => item.type === type)?.value || "";
+    return `${part("year")}-${part("month")}-${part("day")}`;
+  };
+  const histActions = (b) => `<div class="actions">${canReschedule(b) ? `<button type="button" class="btn sm" data-reschedule="${b.id}" data-date="${dayInKolkata(b.scheduled_at)}"><i data-lucide="calendar-clock"></i> ${T("Reschedule")}</button>` : ""}<button type="button" class="btn alt sm" data-detail="${b.id}"><i data-lucide="file-text"></i> ${T("Full details")}</button><a class="btn alt sm" href="/book?reorder_id=${b.id}" data-link><i data-lucide="repeat"></i> ${T("Book again")}</a></div>`;
+
+  async function openReschedule(id, initialDate) {
+    const old = document.getElementById("rescheduleDialog"); if (old) old.remove();
+    const dl = document.createElement("dialog"); dl.id = "rescheduleDialog"; dl.className = "detail-dlg";
+    dl.setAttribute("aria-labelledby", "reschedule-title");
+    dl.innerHTML = `<h2 id="reschedule-title">${T("Reschedule appointment")}</h2><p class="muted">${T("Choose a real available slot in Kalimpong time. The old time stays booked until your new request succeeds.")}</p>
+      <div class="field"><label for="reschedule-date">${T("New date")}</label><input id="reschedule-date" type="date" required></div><div id="reschedule-slots" aria-live="polite"><div class="skel"></div></div>
+      <p class="note">${T("After a successful change, the booking returns to Pending for Sajilo review. The reference, price, payment and credits stay unchanged.")}</p>
+      <div class="actions"><button class="btn" id="reschedule-confirm" type="button" disabled>${T("Confirm new time")}</button><button class="btn alt" type="button" data-reschedule-close>${T("Cancel")}</button></div>`;
+    document.body.appendChild(dl); dl.showModal();
+    const dateInput = $("#reschedule-date", dl), slotsBox = $("#reschedule-slots", dl), confirmButton = $("#reschedule-confirm", dl);
+    const today = dayInKolkata(new Date());
+    dateInput.min = today;
+    dateInput.max = dayInKolkata(Date.now() + 365 * 24 * 60 * 60 * 1000);
+    dateInput.value = initialDate && initialDate >= today ? initialDate : today;
+    let selected = null, loading = false;
+    const loadSlots = async () => {
+      selected = null; confirmButton.disabled = true; slotsBox.innerHTML = `<div class="skel"></div>`;
+      if (!dateInput.value) { slotsBox.textContent = T("Choose a date to view available times."); return; }
+      loading = true;
+      try {
+        const data = await api(`/customer/bookings/${encodeURIComponent(id)}/reschedule-slots?date=${encodeURIComponent(dateInput.value)}`);
+        const options = (data.slots || []).filter((slot) => slot.available && String(slot.id) !== String(data.current_slot_id));
+        if (!options.length) {
+          const why = (data.slots || []).map((slot) => slot.reason).find(Boolean);
+          slotsBox.innerHTML = `<p class="muted">${T("No available appointment times for this date.")}${why ? ` ${esc(why)}` : ""}</p>`;
+          return;
+        }
+        slotsBox.innerHTML = `<div class="slot-list">${options.map((slot) => `<label class="slot-option"><input type="radio" name="reschedule-slot" value="${esc(slot.id)}"><span><strong>${esc(fmt(slot.start_at))}</strong>${slot.provider_name ? `<small>${T("Provider")}: ${orig(esc(slot.provider_name))}</small>` : `<small>${T("Subject to provider assignment and review")}</small>`}</span></label>`).join("")}</div>`;
+        slotsBox.querySelectorAll('input[name="reschedule-slot"]').forEach((radio) => radio.onchange = () => { selected = Number(radio.value); confirmButton.disabled = false; });
+      } catch (error) { slotsBox.innerHTML = errBox(error.message); }
+      finally { loading = false; }
+    };
+    dateInput.onchange = loadSlots;
+    dl.addEventListener("click", (event) => {
+      if (event.target === dl || event.target.closest("[data-reschedule-close]")) dl.close();
+    });
+    dl.addEventListener("close", () => dl.remove());
+    await loadSlots();
+    confirmButton.onclick = async () => {
+      if (!selected || loading) return;
+      confirmButton.disabled = true;
+      try {
+        const result = await api(`/customer/bookings/${encodeURIComponent(id)}/reschedule`, { method: "POST", body: { slot_id: selected } });
+        dl.close(); toast(TM(result.message)); await refreshDashboard();
+      } catch (error) { toast(error.message); confirmButton.disabled = !selected; }
+    };
+    icons_();
+  }
 
   /* ---------- booking details ---------- */
   const digits = (v) => String(v || "").replace(/\D/g, "");
@@ -158,10 +214,12 @@ window.SajiloCustomer = function (core) {
   function detailHtml(d) {
     const pay = d.payment_status ? esc(d.payment_status) + (d.payment_method ? " &middot; " + esc(d.payment_method) : "") + (d.payment_id || d.razorpay_payment_id ? `<br><span class="ref">${esc(d.payment_id || d.razorpay_payment_id)}</span>` : "") : T("Not paid");
     const code = d.completion_code && CURRENT.includes(d.status) ? `<div class="note">${T("Completion code:")} <strong style="font-size:1.3rem;letter-spacing:.2em">${esc(d.completion_code)}</strong><br><small>${T("Share only after the work is finished.")}</small></div>` : "";
+    const reschedulable = canReschedule(d);
+    const rescheduleInfo = reschedulable ? "" : d.status === "Accepted" ? `<div class="note">${T("Your provider has accepted or started this job. Contact them or Sajilo to coordinate a time change; self-rescheduling is locked to protect the active dispatch.")}</div>` : ["Completed", "Cancelled"].includes(d.status) ? `<div class="note">${T("This booking has ended, so its appointment cannot be changed. Use Book again to create a new request.")}</div>` : new Date(d.scheduled_at).getTime() <= Date.now() ? `<div class="note">${T("This appointment time has passed, so it cannot be rescheduled.")}</div>` : "";
     return `<div class="bk-top"><div><span class="ref">${esc(d.reference)}</span><h2 id="dlg-h" style="font-size:1.6rem;margin:4px 0 0">${orig(esc(d.category_name))}</h2></div><span class="badge s-${esc(d.status)}">${esc(T(d.status))}</span></div>
     <dl class="dl">${row(T("Requested"), d.created_at ? esc(fmt(d.created_at)) : "")}${row(T("Scheduled for"), esc(fmt(d.scheduled_at)))}${row(T("Address"), orig(esc(d.address) + ", " + esc(d.city)))}${row(T("Map pin"), d.latitude != null ? `<a href="https://www.google.com/maps/search/?api=1&query=${Number(d.latitude)},${Number(d.longitude)}" target="_blank" rel="noopener">${Number(d.latitude).toFixed(5)}, ${Number(d.longitude).toFixed(5)}</a>` : "")}${row(T("Contact phone"), esc(d.phone))}${row(T("Notes"), orig(esc(d.notes)))}${row(d.price_set ? T("Price") : T("Indicative price"), d.price != null ? inr(d.price) : T("Quote pending"))}${row(T("Payment"), pay)}</dl>${core.payBreakdown ? core.payBreakdown(d) : ""}<dl class="dl" style="border:0;margin-top:0;padding-top:0">${row(T("Provider"), d.provider_name ? orig(esc(d.provider_name)) + (d.provider_available ? "" : ` <span class="badge s-Cancelled">${T("No longer available")}</span>`) : T("Awaiting provider match"))}</dl>
-    ${d.status === "Accepted" ? `<section class="trk-view" id="dlTrack" aria-live="polite" aria-label="${T("Provider live location")}"><div class="skel" style="height:60px"></div></section>` : ""}${code}${reviewView(d)}${contactBlock(d)}
-    <div class="actions" style="margin-top:14px"><a class="btn sm" href="/book?reorder_id=${d.id}" data-link data-close><i data-lucide="repeat"></i> ${T("Book again")}</a><button class="btn alt sm" type="button" data-close>${T("Close")}</button></div>`;
+     ${d.status === "Accepted" ? `<section class="trk-view" id="dlTrack" aria-live="polite" aria-label="${T("Provider live location")}"><div class="skel" style="height:60px"></div></section>` : ""}${code}${rescheduleInfo}${reviewView(d)}${contactBlock(d)}
+     <div class="actions" style="margin-top:14px">${reschedulable ? `<button class="btn" type="button" data-detail-reschedule="${d.id}" data-date="${dayInKolkata(d.scheduled_at)}"><i data-lucide="calendar-clock"></i> ${T("Reschedule")}</button>` : ""}<a class="btn sm" href="/book?reorder_id=${d.id}" data-link data-close><i data-lucide="repeat"></i> ${T("Book again")}</a><button class="btn alt sm" type="button" data-close>${T("Close")}</button></div>`;
   }
   async function openDetail(id) {
     const old = document.getElementById("bkDialog"); if (old) old.remove();
@@ -172,7 +230,11 @@ window.SajiloCustomer = function (core) {
     history.replaceState(history.state, "", location.pathname + "?" + p);
     const close = () => { if (dl.open) dl.close(); };
     dl.addEventListener("close", () => { if (SJ) SJ.stopViewer("dlg"); dl.remove(); const q = new URLSearchParams(location.search); q.delete("booking_id"); if (location.pathname === "/dashboard") history.replaceState(history.state, "", location.pathname + (q.toString() ? "?" + q : "")); });
-    dl.addEventListener("click", (e) => { if (e.target === dl || e.target.closest("[data-close]")) close(); });
+     dl.addEventListener("click", (e) => {
+       const reschedule = e.target.closest("[data-detail-reschedule]");
+       if (reschedule) { const bid = reschedule.dataset.detailReschedule, day = reschedule.dataset.date; close(); openReschedule(bid, day); return; }
+       if (e.target === dl || e.target.closest("[data-close]")) close();
+     });
     const t = token();
     const load = async () => {
       try { const d = await api("/customer/bookings/" + encodeURIComponent(id)); if (!alive(t) || !dl.isConnected) return; dl.innerHTML = detailHtml(d); if (SJ) { if (d.status === "Accepted") SJ.watchTracking($("#dlTrack", dl), d.id, "dlg"); else SJ.stopViewer("dlg"); } }

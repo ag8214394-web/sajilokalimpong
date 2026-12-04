@@ -22,6 +22,8 @@ def register():
     role = data.get("role")
     if role not in ("customer", "provider"):
         raise APIError("Choose a customer or service provider account.")
+    if role == "provider":
+        raise APIError("Provider applications must include identity consent and a private ID upload. Use the provider application form.")
     name = text(data, "name", 2, 100)
     mobile = phone(data, "mobile")
     key = phone_key(mobile)
