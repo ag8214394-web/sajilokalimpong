@@ -230,11 +230,12 @@ def invitation(code):
 def signup_info():
     code = request.args.get("code", session.get("referral_code"))
     if not lookup(get_db(), code):
-        return jsonify(code=None, enabled=False, terms="No valid referral invitation selected.", program_id=None)
+        return jsonify(code=None, enabled=False, terms="No valid referral invitation selected.", program_id=None, config=None)
     if not g.user:
         session["referral_code"] = code
     enabled, rules = current(get_db())
-    return jsonify(code=code, enabled=enabled, terms=terms(rules), program_id=rules["version"] if rules else None)
+    return jsonify(code=code, enabled=enabled, terms=terms(rules),
+                   program_id=rules["version"] if rules else None, config=rules)
 
 
 @referrals.get(PREFIX + "/referrals")

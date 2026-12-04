@@ -42,7 +42,7 @@ def quote(db, bid, use):
     else:
         amount = eligible if use else 0
     return dict(gross_paise=gross, available_credit_paise=available, credit_paise=amount,
-                cash_paise=gross - amount, terms=terms(rules))
+                cash_paise=gross - amount, terms=terms(rules), config=rules)
 
 
 def create_order(bid, use):

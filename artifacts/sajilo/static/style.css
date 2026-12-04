@@ -332,3 +332,42 @@ table.rw-led{min-width:600px}.bt .num{text-align:right;white-space:nowrap}.bt .p
 .rw-stats .stat small{display:block;font-size:.8rem}
 .rw-fs{border:2px solid var(--line);border-radius:12px;padding:10px 14px;margin:0 0 14px}.rw-fs legend{font-weight:700;padding:0 6px}
 .rw-rupee{position:relative}.rw-rupee::before{content:"₹";position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted);font-weight:700}.rw-rupee input{padding-left:28px}
+/* languages: English / Hindi / Nepali */
+body{font-family:Figtree,"Noto Sans Devanagari",system-ui,sans-serif}
+h1,h2,h3,.brand-name,.stat b,.slot-t,.rw-amt,.call-card strong,.contact-card strong{font-family:Fraunces,"Noto Serif Devanagari",Georgia,serif}
+html:lang(hi) body,html:lang(ne) body{line-height:1.7}
+html:lang(hi) h1,html:lang(ne) h1,html:lang(hi) h2,html:lang(ne) h2,html:lang(hi) h3,html:lang(ne) h3{line-height:1.3;letter-spacing:0}
+html:lang(hi) .eyebrow,html:lang(ne) .eyebrow,html:lang(hi) .dl dt,html:lang(ne) .dl dt,html:lang(hi) .rw-rules dt,html:lang(ne) .rw-rules dt,html:lang(hi) .day-chip small,html:lang(ne) .day-chip small{letter-spacing:.02em;text-transform:none;font-size:.85rem}
+[lang=en] .eyebrow{letter-spacing:.14em}
+.lang-switch{display:inline-flex;border:2px solid #fff8;border-radius:999px;overflow:hidden;background:#0002}
+.lang-switch[hidden]{display:none}
+.lang-switch button{background:none;border:0;color:#fff;font:inherit;font-weight:600;font-size:.86rem;padding:6px 10px;cursor:pointer;min-height:36px;line-height:1.2}
+.lang-switch button[lang=hi],.lang-switch button[lang=ne]{font-family:"Noto Sans Devanagari",Figtree,sans-serif}
+.lang-switch button:hover{background:#fff3}
+.lang-switch button[aria-pressed=true]{background:var(--gold);color:var(--red-d)}
+.sos-pill{display:inline-flex;align-items:center;gap:6px;background:var(--card);color:var(--bad);border:2px solid var(--ink);font-weight:800;text-decoration:none;padding:6px 12px;border-radius:999px;white-space:nowrap}
+.sos-pill:hover{background:#fde7e4}
+@media(max-width:760px){.lang-switch{order:5;width:100%;justify-content:center;margin-bottom:8px}.lang-switch button{flex:1}.sos-pill{padding:6px 10px;font-size:.88rem}}
+.orig{unicode-bidi:isolate}
+.orig-tag{display:inline-block;margin-left:4px;font-size:.72rem;font-weight:600;color:var(--muted);border:1px dashed var(--line);border-radius:6px;padding:0 5px;vertical-align:middle;white-space:nowrap}
+.lang-note{display:flex;gap:8px;align-items:flex-start;background:var(--gold-l);border:2px dashed var(--gold);border-radius:10px;padding:8px 12px;margin:12px auto 0;max-width:1100px;font-weight:600}
+.en-block{border-left:4px solid var(--line);padding-left:10px}
+.emergency-link{display:inline-flex;align-items:center;gap:8px;color:var(--bad);font-weight:800}
+.foot-links a.foot-sos{color:#ffb4ab;font-weight:800}
+/* standalone emergency page */
+.em-main{max-width:900px;padding-top:32px;padding-bottom:48px}
+.em-main h1{font-size:clamp(2rem,6vw,3.2rem)}
+.em-list{list-style:none;padding:0;margin:18px 0;display:grid;gap:14px}
+.em-card{background:var(--card);border:2px solid var(--ink);border-left:12px solid var(--bad);border-radius:var(--r);padding:16px 18px;box-shadow:5px 5px 0 var(--ink)}
+.em-card h2{font-size:1.4rem;margin:0 0 6px}
+.em-call{display:inline-flex;align-items:center;gap:10px;background:var(--bad);color:#fff;border:2px solid var(--ink);border-radius:14px;padding:10px 18px;text-decoration:none;font-family:Fraunces,serif;font-weight:900;font-size:clamp(1.6rem,6vw,2.2rem);letter-spacing:.02em}
+.em-call:hover{background:#8c1c16}
+.em-call:focus-visible{outline:4px solid var(--gold)}
+.em-alt{margin:10px 0 0;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.em-alt a{font-weight:800;font-size:1.15rem;color:var(--bad)}
+.em-src{margin:10px 0 0;font-size:.88rem;color:var(--muted)}
+.em-src a{overflow-wrap:anywhere}
+.em-sep{border:2px dashed var(--ink);border-radius:var(--r);padding:16px 18px;background:var(--paper);margin-top:26px}
+.em-sep h2{font-size:1.3rem}
+.em-sep ul{margin:0;padding-left:20px}
+.em-verified{display:inline-block;background:#cfe9d9;border:2px solid var(--ink);border-radius:999px;padding:2px 12px;font-weight:700;font-size:.88rem}
