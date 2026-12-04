@@ -12,7 +12,7 @@ const PH = "+91 3552-355627", TEL = "tel:+913552355627";
 const LOCATION = "Kalimpong, West Bengal, India";
 const inr = (n) => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 }).format(Number(n || 0));
 const priceLabel = (c) => Number(c && c.base_price) > 0 ? "From " + inr(c.base_price) : "Request a quote";
-const fmt = (d) => new Date(d).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+const fmt = (d) => new Date(d).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" });
 let refresher = null, maps = [], busy = false, authRedirecting = false;
 
 async function api(path, opts = {}, csrfRetried = false) {
@@ -165,9 +165,9 @@ function renderNav() {
   let h = "";
   if (!u) h = a("/login", "Log in") + a("/signup", "Sign up", "cta") + a("/provider/login", "For providers") + a("/contact", "Contact us") + a("/cancellation-refunds", "Cancellation &amp; refunds");
   else {
-    if (u.role === "customer") h = a("/home", "Home") + a("/services", "Services") + a("/book", "Book a job") + a("/dashboard", "My bookings") + a("/favorites", "Saved") + a("/profile", "Profile") + a("/contact", "Contact us");
-    if (u.role === "provider") h = a("/services", "Services") + a("/provider/dashboard", "Provider desk") + a("/contact", "Contact us");
-    if (u.role === "admin") h = a("/owner-admin", "Manage");
+    if (u.role === "customer") h = a("/home", "Home") + a("/services", "Services") + a("/book", "Book a job") + a("/dashboard", "My bookings") + a("/alerts", "Alerts") + a("/favorites", "Saved") + a("/profile", "Profile") + a("/contact", "Contact us");
+    if (u.role === "provider") h = a("/services", "Services") + a("/provider/dashboard", "Provider desk") + a("/schedule", "Schedule") + a("/contact", "Contact us");
+    if (u.role === "admin") h = a("/owner-admin", "Manage") + (u.must_change_password ? "" : a("/schedule", "Schedule"));
     h += `<button id="logout">Log out</button>`;
   }
   h += `<a href="${TEL}" class="callnav" aria-label="Call Sajilo help line ${PH}"><i data-lucide="phone"></i> ${PH}</a>`;
@@ -176,8 +176,9 @@ function renderNav() {
 }
 function forceLogin() {
   const current = location.pathname;
-  const target = current === "/owner-admin" ? "/owner-admin"
-    : current === "/provider/dashboard" || current === "/provider/login" ? "/provider/login" : "/login";
+  const role = S.user?.role;
+  const target = current === "/owner-admin" || (current === "/schedule" && role === "admin") ? "/owner-admin"
+    : current === "/provider/dashboard" || current === "/provider/login" || (current === "/schedule" && role === "provider") ? "/provider/login" : "/login";
   authRedirecting = true;
   S.user = null; S.categories = []; S.locations = []; S.categoriesFull = false; refresher = null;
   C.reset();
@@ -219,7 +220,7 @@ const cityList = () => `<datalist id="cities">${[...new Set([LOCATION, ...S.loca
 const routes = {
   "/": home, "/home": home, "/contact": contactPage, "/cancellation-refunds": policyPage, "/services": services, "/book": book, "/login": () => authPage("customer", "login"), "/signup": () => authPage("customer", "signup"),
   "/dashboard": dashboard, "/provider/login": () => authPage("provider", "login"), "/provider/register": async () => { await ensureApplicationCategories(); authPage("provider", "signup"); },
-  "/provider/dashboard": providerDash, "/profile": () => C.profilePage(), "/favorites": () => C.favoritesPage(), "/owner-admin": owner, "/forgot-password": () => resetPage("customer"), "/provider/forgot-password": () => resetPage("provider"), "/owner-admin/recover": recoverPage,
+  "/provider/dashboard": providerDash, "/profile": () => C.profilePage(), "/favorites": () => C.favoritesPage(), "/owner-admin": owner, "/schedule": () => SJ.schedulePage(), "/alerts": () => SJ.alertsPage(), "/forgot-password": () => resetPage("customer"), "/provider/forgot-password": () => resetPage("provider"), "/owner-admin/recover": recoverPage,
 };
 const PUBLIC_AUTH_PAGES = new Set(["/login", "/signup", "/provider/login", "/provider/register", "/forgot-password", "/provider/forgot-password", "/owner-admin", "/owner-admin/recover", "/contact", "/cancellation-refunds"]);
 function dashboardPath(user = S.user) {
@@ -242,7 +243,7 @@ async function route() {
   }
   skeleton();
   const f = routes[p];
-  const pageNames = {"/":"Trusted local help in Kalimpong", "/home":"Local help in Kalimpong", "/contact":"Contact us", "/cancellation-refunds":"Cancellation and refunds", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/profile":"My profile", "/favorites":"Saved services and providers", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal"};
+  const pageNames = {"/":"Trusted local help in Kalimpong", "/home":"Local help in Kalimpong", "/contact":"Contact us", "/cancellation-refunds":"Cancellation and refunds", "/services":"Find local services", "/book":"Book a service", "/login":"Customer login", "/signup":"Create a customer account", "/dashboard":"My bookings", "/profile":"My profile", "/favorites":"Saved services and providers", "/provider/login":"Provider login", "/provider/register":"Become a provider", "/provider/dashboard":"Assigned jobs", "/owner-admin":"Owner portal", "/schedule":"Schedule", "/alerts":"Alerts"};
   document.title = (pageNames[p] || "Page not found") + " — Sajilo";
   if (!f) return show(`<div class="wrap section"><div class="empty"><div class="ico"><i data-lucide="map-pin-off"></i></div><h2>Wrong turn</h2><p>This page does not exist.</p><a class="btn" href="/" data-link>Back home</a></div></div>`);
   try { await f(); } catch (e) { if (!authRedirecting) retry(e.message, route); }
@@ -270,7 +271,7 @@ function support() {
   <div class="actions"><a class="btn alt sm" href="/contact" data-link><i data-lucide="life-buoy"></i> Contact us</a><a class="btn alt sm" href="/cancellation-refunds" data-link><i data-lucide="file-text"></i> Cancellation &amp; refunds</a></div></div>${faqHtml()}</div></section>`;
 }
 function catCard(c) {
-  return `<div class="cat-cell reveal" data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}">${C.saveSvcBtn(c)}<a class="card cat-card" href="/book?category_id=${c.id}" data-link data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}"><div class="ico">${catIco(c)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="price">${priceLabel(c)}</span><span class="cat-go">Book this <i data-lucide="arrow-right"></i></span></a></div>`;
+  return `<div class="cat-cell reveal" data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}">${C.saveSvcBtn(c)}<a class="card cat-card" href="/book?category_id=${c.id}" data-link data-cat="${c.id}" data-name="${esc(c.name.toLowerCase() + " " + (c.description || "").toLowerCase())}"><div class="ico">${catIco(c)}</div><h3>${esc(c.name)}</h3><p class="muted">${esc(c.description)}</p><span class="price">${priceLabel(c)}</span><span class="avail-hint"><i data-lucide="calendar-search"></i> Choose a date to check availability</span><span class="cat-go">Book this <i data-lucide="arrow-right"></i></span></a></div>`;
 }
 const searchForm = (id, q = "", city = LOCATION) => `<form class="search big" id="${id}" role="search" aria-label="Search services"><label class="sr-only" for="${id}q">Service or provider name</label><span class="s-ico"><i data-lucide="search"></i></span><input id="${id}q" type="search" value="${esc(q)}" placeholder="Plumber, electrician, a name..." autocomplete="off"><label class="sr-only" for="${id}c">Location</label><span class="s-ico"><i data-lucide="map-pin"></i></span><input id="${id}c" list="cities" value="${esc(city)}" autocomplete="off">${cityList()}<button class="btn" type="submit">Search</button></form>`;
 const bindSearch = (id) => { $("#" + id).onsubmit = (e) => { e.preventDefault(); const p = new URLSearchParams(); const q = $("#" + id + "q").value.trim(), c = $("#" + id + "c").value.trim(); if (q) p.set("q", q); if (c) p.set("city", c); go("/services" + (p.toString() ? "?" + p : "")); }; };
@@ -331,7 +332,7 @@ async function services() {
       if (!list.length) {
         const filtered = p.toString();
         box.innerHTML = `<div class="empty" style="grid-column:1/-1"><div class="ico"><i data-lucide="${filtered ? "search-x" : "users-round"}"></i></div><h3>${filtered ? "No providers match yet" : "No providers listed yet"}</h3><p>${filtered ? "Try another city or service, or clear the filters." : "We only list real, owner-approved tradespeople. The first approvals will appear here soon. You can still place a booking and our team will find you a match."}</p><div class="actions" style="justify-content:center"><a class="btn" href="/book" data-link>Book a job</a><a class="btn alt" href="/provider/register" data-link>Join as provider</a></div></div>`;
-      } else box.innerHTML = list.map((x) => `<article class="card prov-card">${C.saveProvBtn(x)}${x.profile_photo ? `<img src="${photoUrl(x.profile_photo)}" alt="${esc(x.name)}" width="72" height="72" loading="lazy" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : `<div class="ico">${catIco(S.categories.find((c) => c.id === x.category_id))}</div>`}<h3>${esc(x.name)}</h3><p class="pbadges"><span class="okbadge" title="Approved by the Sajilo owner after reviewing submitted details. Not a background or identity check."><i data-lucide="badge-check"></i> Owner-approved</span>${x.membership_active ? ` <span class="badge s-Completed" style="font-size:.7rem">Member</span>` : ""}</p><p class="muted">${esc(x.category_name)} &middot; ${esc(x.city)}<br>${Number(x.experience)} yrs experience<br>${Number(x.rating_count) > 0 && x.avg_rating != null ? `<span class="rating"><i data-lucide="star"></i> <strong>${Number(x.avg_rating).toFixed(1)}</strong> / 5</span> from ${Number(x.rating_count)} completed-job review${Number(x.rating_count) > 1 ? "s" : ""}` : "No reviews yet"}</p><p>${esc(x.bio)}</p>${(x.work_photos || []).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${x.work_photos.map((id) => `<a href="${photoUrl(id)}" target="_blank" rel="noopener"><img src="${photoUrl(id)}" alt="Work by ${esc(x.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover"></a>`).join("")}</div>` : ""}<a class="btn sm" href="/book?provider_id=${x.id}&category_id=${x.category_id}" data-link>Book ${esc(x.name.split(" ")[0])}</a></article>`).join("");
+      } else box.innerHTML = list.map((x) => `<article class="card prov-card">${C.saveProvBtn(x)}${x.profile_photo ? `<img src="${photoUrl(x.profile_photo)}" alt="${esc(x.name)}" width="72" height="72" loading="lazy" style="width:72px;height:72px;border-radius:50%;object-fit:cover">` : `<div class="ico">${catIco(S.categories.find((c) => c.id === x.category_id))}</div>`}<h3>${esc(x.name)}</h3><p class="pbadges"><span class="okbadge" title="Approved by the Sajilo owner after reviewing submitted details. Not a background or identity check."><i data-lucide="badge-check"></i> Owner-approved</span>${x.membership_active ? ` <span class="badge s-Completed" style="font-size:.7rem">Member</span>` : ""}</p><p class="muted">${esc(x.category_name)} &middot; ${esc(x.city)}<br>${Number(x.experience)} yrs experience<br>${Number(x.rating_count) > 0 && x.avg_rating != null ? `<span class="rating"><i data-lucide="star"></i> <strong>${Number(x.avg_rating).toFixed(1)}</strong> / 5</span> from ${Number(x.rating_count)} completed-job review${Number(x.rating_count) > 1 ? "s" : ""}` : "No reviews yet"}</p><p>${esc(x.bio)}</p>${(x.work_photos || []).length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">${x.work_photos.map((id) => `<a href="${photoUrl(id)}" target="_blank" rel="noopener"><img src="${photoUrl(id)}" alt="Work by ${esc(x.name)}" width="64" height="64" loading="lazy" style="width:64px;height:64px;border-radius:8px;object-fit:cover"></a>`).join("")}</div>` : ""}<a class="btn sm" href="/book?provider_id=${x.id}&category_id=${x.category_id}" data-link>Book ${esc(x.name.split(" ")[0])}</a><p class="avail-hint" style="margin:8px 0 0"><i data-lucide="calendar-search"></i> Choose a date to check availability</p></article>`).join("");
     } catch (e) { if (my !== seq || !box.isConnected) return; box.innerHTML = `<div style="grid-column:1/-1">${errBox(e.message)}<button class="btn" id="r2">Retry</button></div>`; $("#r2").onclick = load; }
     icons_();
   };
@@ -409,7 +410,6 @@ async function book() {
     q.set("category_id", ro.category_id);
     if (ro.provider_id && ro.provider_available) q.set("provider_id", ro.provider_id); else q.delete("provider_id");
   }
-  const min = new Date(Date.now() - new Date().getTimezoneOffset() * 6e4 + 36e5).toISOString().slice(0, 16);
   show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Book a job</h1><p class="muted">Final price is confirmed by your provider after our team approves the booking.</p>
   ${ro ? C.reorderNote(ro) : ""}<form id="bf" class="grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));align-items:start" novalidate><div class="card"><div id="msg"></div>
   <div class="field"><label for="cat">Service</label><select id="cat" required>${catOpts(q.get("category_id"), "Choose a service")}</select><small class="muted" id="pr"></small></div>
@@ -418,11 +418,11 @@ async function book() {
   <div class="field"><label for="wphone">WhatsApp number for booking updates</label><input id="wphone" type="tel" value="${esc(S.user.mobile || "")}" placeholder="98XXXXXXXX"><small class="muted">Add the number that can receive WhatsApp messages.</small></div>
    <div class="field"><label style="display:flex;gap:10px;align-items:flex-start"><input id="waok" type="checkbox" style="width:auto;margin-top:4px"><span>Yes, message me when this booking request is received and send later status updates.</span></label></div>
   <div class="field"><label for="addr">Address / landmark</label><input id="addr" required></div>
-  <div class="field"><label for="when">Date and time</label><input id="when" type="datetime-local" min="${min}" required></div>
+  <div class="field" id="slotBox"></div>
   <div class="field"><label for="notes">Notes (optional)</label><textarea id="notes" rows="3"></textarea></div></div>
   <div class="card"><h3>Pin your location</h3><p class="muted" id="mi">Map centred on ${LOCATION}. Click the map or drag the pin to choose your exact address. Nothing is selected until you place the pin.</p>
   <div id="map" class="map" aria-label="Map to choose job location"></div><div class="row2" style="margin-top:12px"><div class="field"><label for="lat">Latitude</label><input id="lat" inputmode="decimal" placeholder="27.0594"></div><div class="field"><label for="lng">Longitude</label><input id="lng" inputmode="decimal" placeholder="88.4695"></div></div><div class="actions"><button type="button" class="btn alt sm" id="setc"><i data-lucide="crosshair"></i> Set pin from coordinates</button></div><div class="actions"><button type="button" class="btn alt sm" id="geo"><i data-lucide="locate-fixed"></i> Use my location</button><span id="ps" class="muted" role="status">No pin placed yet.</span></div>
-  <button class="btn" style="width:100%;margin-top:14px" type="submit">Request booking</button></div></form></div>`);
+  <p class="muted" id="slotSum" role="status" style="margin:14px 0 0">No time chosen yet.</p><button class="btn" style="width:100%;margin-top:8px" type="submit" id="bkSubmit" disabled>Request booking</button></div></form></div>`);
   const map = L.map("map").setView([27.0594, 88.4695], 13); maps.push(map);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(map);
   const setPin = (ll, z) => {
@@ -436,38 +436,52 @@ async function book() {
     if (!navigator.geolocation) return ($("#msg").innerHTML = errBox("Your browser does not support geolocation. Click the map instead."), icons_());
     navigator.geolocation.getCurrentPosition((p) => { $("#msg").innerHTML = ""; setPin({ lat: p.coords.latitude, lng: p.coords.longitude }, true); }, (er) => { $("#msg").innerHTML = errBox(er.code === 1 ? "Location permission was denied. Allow it in your browser or click the map." : er.code === 3 ? "Finding your location timed out. Try again or click the map." : "Your location is unavailable. Click the map instead."); icons_(); }, { enableHighAccuracy: true, timeout: 12000 });
   };
+  const picker = SJ.slotPicker($("#slotBox"), {
+    getCat: () => $("#cat") ? $("#cat").value : "", getProv: () => $("#prov") ? $("#prov").value : "",
+    onChange: (sl) => { const b = $("#bkSubmit"), m = $("#slotSum"); if (!b) return; b.disabled = !sl; m.textContent = sl ? "Chosen: " + fmt(sl.start_at) + " IST" + (sl.provider_name ? " with " + sl.provider_name : "") + ". Not held until you send the request." : "No time chosen yet."; },
+  });
   let provSeq = 0;
+  let provLoading = false;
   const loadProv = async () => {
-    const my = ++provSeq;
+    const my = ++provSeq; provLoading = true;
+    const ps = $("#prov"); ps.innerHTML = `<option value="" selected>No preference — let Sajilo match</option>`; ps.value = ""; ps.disabled = true;
+    picker.refresh();
     const c = $("#cat").value, cur = q.get("provider_id"); const cat = S.categories.find((x) => String(x.id) === c);
     $("#pr").textContent = cat ? (Number(cat.base_price) > 0 ? `Starting from ${inr(cat.base_price)} (indicative)` : "Request a quote: the final price is set on your booking.") : "";
     let perr = "", list = []; try { list = c ? await api("/providers?category_id=" + c) : []; } catch (e) { list = []; perr = e.message; }
     if (my !== provSeq || !$("#prov")) return;
+    provLoading = false; $("#prov").disabled = false;
     provs = list;
     const lost = cur && !perr && !provs.some((p) => String(p.id) === cur);
     if (lost || (cur && perr)) q.delete("provider_id");
     $("#pe").innerHTML = (perr ? errBox("Could not load providers: " + perr + (cur ? " Your preferred provider could not be confirmed, so this request is set to No preference." : " You can still book without a preference.")) : "")
       + (lost ? `<div class="note warn-line" role="status"><i data-lucide="triangle-alert"></i> Your chosen provider is no longer available for this service. This request is set to No preference; Sajilo will match an owner-approved provider.</div>` : ""); icons_();
     $("#prov").innerHTML = `<option value="">No preference — let Sajilo match</option>` + provs.map((p) => `<option value="${p.id}" ${String(p.id) === cur ? "selected" : ""}>${esc(p.name)} (${esc(p.city)})</option>`).join("");
+    const keep = q.get("provider_id"); $("#prov").value = keep && provs.some((p) => String(p.id) === keep) ? keep : "";
+    picker.refresh();
   };
+  $("#prov").onchange = () => { $("#prov").value ? q.set("provider_id", $("#prov").value) : q.delete("provider_id"); picker.refresh(); };
   $("#cat").onchange = () => { q.delete("provider_id"); loadProv(); }; loadProv();
   if (ro) {
     if (ro.city) $("#city").value = ro.city;
     if (ro.phone) $("#phone").value = ro.phone;
-    $("#addr").value = ro.address || ""; $("#notes").value = ro.notes || ""; $("#when").value = "";
+    $("#addr").value = ro.address || ""; $("#notes").value = ro.notes || "";
     if (isFinite(ro.latitude) && isFinite(ro.longitude) && ro.latitude != null) setPin({ lat: Number(ro.latitude), lng: Number(ro.longitude) }, true);
   }
   $("#bf").onsubmit = async (e) => {
     e.preventDefault(); if (busy) return; const v = (i) => $("#" + i).value.trim();
     const fail = (m) => { $("#msg").innerHTML = errBox(m); icons_(); $("#msg").scrollIntoView({ block: "center" }); };
-    if (!v("cat") || !v("city") || !v("phone") || !v("addr") || !$("#when").value) return fail("Please fill in service, city, phone, address and date.");
+    if (provLoading) return fail("Providers are still loading. Wait a moment, then choose a time.");
+    const slot = picker.selected(), provNow = $("#prov").value;
+    if (slot && (String(slot.category_id) !== v("cat") || (provNow && slot.provider_id != null && String(slot.provider_id) !== provNow))) { picker.refresh(); return fail("Your service or provider changed. Choose a time again."); }
+    if (!v("cat") || !v("city") || !v("phone") || !v("addr")) return fail("Please fill in service, city, phone and address.");
+    if (!slot) return fail("Choose a date, then pick one of the open times.");
     if ($("#waok").checked && !v("wphone")) return fail("Enter a WhatsApp number or untick WhatsApp updates.");
-    if (new Date($("#when").value) <= new Date()) return fail("Choose a date and time in the future.");
     if (!pin) return fail("Place the pin on the map so your provider can find you.");
     const btn = e.submitter; busy = true; btn.disabled = true;
-    const body = { category_id: Number(v("cat")), address: v("addr"), city: v("city"), phone: v("phone"), whatsapp_phone: v("wphone"), whatsapp_opt_in: $("#waok").checked, scheduled_at: new Date($("#when").value).toISOString(), latitude: pin.lat, longitude: pin.lng };
-    if (v("notes")) body.notes = v("notes"); if ($("#prov").value) body.provider_id = Number($("#prov").value);
-    try { const b = await api("/bookings", { method: "POST", body }); toast("Booking " + b.reference + " received."); go("/dashboard"); } catch (er) { fail(er.message); } finally { busy = false; btn.disabled = false; }
+    const body = { category_id: Number(v("cat")), address: v("addr"), city: v("city"), phone: v("phone"), whatsapp_phone: v("wphone"), whatsapp_opt_in: $("#waok").checked, slot_id: slot.id, scheduled_at: slot.start_at, latitude: pin.lat, longitude: pin.lng };
+    if (v("notes")) body.notes = v("notes"); if (provNow) body.provider_id = Number(provNow); else if (slot.provider_id != null) body.provider_id = Number(slot.provider_id);
+    try { const b = await api("/bookings", { method: "POST", body }); toast("Booking " + b.reference + " received."); go("/dashboard"); } catch (er) { fail(er.message); picker.refresh(); } finally { busy = false; if (btn.isConnected) btn.disabled = !picker.selected(); }
   };
 }
 
@@ -542,7 +556,7 @@ async function providerDash() {
   let sig = "";
   const draw = async (first, force) => {
     let list, me, fees; try { [list, me, fees] = await Promise.all([api("/bookings"), api("/provider/me"), api("/provider/membership")]); } catch (e) { if (first) throw e; return; }
-    const s = JSON.stringify([list, me, fees]); if (s === sig) return; if (!first && !force && document.querySelector(".code-in:focus,.bc-form:focus-within")) return; sig = s;
+    const s = JSON.stringify([list, me, fees]); if (s === sig) return; if (!first && !force && document.querySelector(".code-in:focus,.bc-form:focus-within,.trk details[open],.trk:focus-within")) return; sig = s;
     show(`<div class="wrap page-head"><h1 style="font-size:clamp(2rem,5vw,3.2rem)">Provider desk</h1><p class="muted">Jobs approved by Sajilo and assigned to you, ${esc(S.user.name)}.</p>
     ${(() => { const done = list.filter((b) => b.status === "Completed" && b.price != null), gross = done.reduce((t, b) => t + Number(b.price), 0), fee = done.reduce((t, b) => t + Number(b.price) * Number(b.commission_percent || 0) / 100, 0); return `<section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">Earnings</h2><p style="margin:0">Completed work ${inr(gross)} &minus; Sajilo commission ${inr(fee)} = <strong>${inr(gross - fee)}</strong></p><p class="muted" style="margin:6px 0 0">Your commission rate on new jobs: ${Number(me.commission_percent)}%.</p></section>`; })()}
     <section class="card" style="margin:16px 0"><h2 style="font-size:1.3rem;margin:0 0 6px">Membership</h2>
@@ -556,8 +570,9 @@ async function providerDash() {
     <label class="btn alt sm" style="cursor:pointer"><i data-lucide="image-plus"></i> Add work photo<input type="file" accept="image/png,image/jpeg,image/webp" data-ph="work" hidden></label></div>
     ${me.work_photos.length ? `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px">${me.work_photos.map((id) => `<div><img src="${photoUrl(id)}" alt="Your work photo" width="88" height="88" style="width:88px;height:88px;border-radius:8px;object-fit:cover;display:block"><button class="btn danger sm" style="margin-top:4px;width:100%" data-phdel="${id}">Remove</button></div>`).join("")}</div>` : ""}</section>${(() => { const done = list.filter((b) => b.status === "Completed"); const sum = done.reduce((t, b) => t + Number(b.price || 0), 0); return `<div class="stats"><div class="stat"><b>${done.length}</b>Jobs completed</div><div class="stat"><b>${inr(sum)}</b>Total value</div><div class="stat"><b>${list.filter((b) => ["Approved", "Accepted"].includes(b.status)).length}</b>Active jobs</div></div>`; })()}<div class="list" style="margin-top:20px">${list.length ? list.map((b) => `<article class="card bk">${bkHead(b)}${bkMeta(b, true)}<div id="m${b.id}" class="map sm" aria-label="Customer location for ${esc(b.reference)}"></div>
   <div class="actions"><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${b.latitude},${b.longitude}&travelmode=driving"><i data-lucide="navigation"></i> Get directions</a><a class="btn alt sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${b.latitude},${b.longitude}"><i data-lucide="map"></i> Full map</a>
-  ${b.status === "Approved" ? `<button class="btn gold sm" data-st="Accepted" data-id="${b.id}">Accept job</button>` : ""}${["Approved", "Accepted"].includes(b.status) ? `<button class="btn danger sm" data-st="Cancelled" data-id="${b.id}">Cancel job</button>` : ""}${b.status === "Accepted" ? (b.code_issued ? `<label class="sr" for="c${b.id}" style="position:absolute;left:-999px">Customer completion code</label><input class="code-in" id="c${b.id}" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="Customer code" autocomplete="off" style="width:140px"><button class="btn gold sm" data-st="Completed" data-id="${b.id}">Mark completed</button>` : `<small class="muted">Completion code not issued yet. Ask Sajilo admin.</small>`) : ""}</div>${reviewView(b)}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="briefcase"></i></div><h2>No assigned jobs</h2><p>Jobs assigned by the Sajilo admin appear here. Accept or cancel a booking, then mark accepted jobs complete.</p></div>`}</div></div>`);
+  ${b.status === "Approved" ? `<button class="btn gold sm" data-st="Accepted" data-id="${b.id}">Accept job</button>` : ""}${["Approved", "Accepted"].includes(b.status) ? `<button class="btn danger sm" data-st="Cancelled" data-id="${b.id}">Cancel job</button>` : ""}${b.status === "Accepted" ? (b.code_issued ? `<label class="sr" for="c${b.id}" style="position:absolute;left:-999px">Customer completion code</label><input class="code-in" id="c${b.id}" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="Customer code" autocomplete="off" style="width:140px"><button class="btn gold sm" data-st="Completed" data-id="${b.id}">Mark completed</button>` : `<small class="muted">Completion code not issued yet. Ask Sajilo admin.</small>`) : ""}</div>${SJ.providerPanel(b)}${reviewView(b)}</article>`).join("") : `<div class="empty"><div class="ico"><i data-lucide="briefcase"></i></div><h2>No assigned jobs</h2><p>Jobs assigned by the Sajilo admin appear here. Accept or cancel a booking, then mark accepted jobs complete.</p></div>`}</div></div>`);
     list.forEach((b) => { const el = $("#m" + b.id); if (!el) return; const m = L.map(el, { scrollWheelZoom: false }).setView([b.latitude, b.longitude], 15); L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(m); L.marker([b.latitude, b.longitude]).addTo(m); maps.push(m); });
+    SJ.providerSync(list);
     C.bindBusinessContact(() => { sig = ""; return draw(false, true); });
     app.querySelectorAll("[data-pay-membership]").forEach((button) => button.onclick = () => {
       startRazorpayPayment("/payments/membership/order", { plan: button.dataset.payMembership }, async () => { sig = ""; await draw(false); });
@@ -611,7 +626,7 @@ async function owner() {
   const bookingsView = () => {
     if (!bks.length) return `<div class="empty"><div class="ico"><i data-lucide="inbox"></i></div><h3>No bookings yet</h3><p>Customer requests will appear here.</p></div>`;
     return `<div class="ofilter"><div><label for="oq">Search bookings</label><input id="oq" type="search" value="${esc(owner.q || "")}" placeholder="Reference, customer, phone, city"></div><div><label for="os">Status</label><select id="os"><option value="">All statuses</option>${["Pending", "Approved", "Accepted", "Completed", "Cancelled"].map((s) => `<option ${owner.s === s ? "selected" : ""}>${s}</option>`).join("")}</select></div><div><label for="od1">Scheduled from</label><input id="od1" type="date" value="${esc(owner.d1 || "")}"></div><div><label for="od2">to</label><input id="od2" type="date" value="${esc(owner.d2 || "")}"></div></div>
-    <div class="tbl-wrap" tabindex="0" role="region" aria-label="Bookings table, scroll horizontally"><table class="bt"><caption>${bks.length} booking(s)</caption><thead><tr>${["Reference", "Customer", "Service", "Price (₹)", "Address", "Scheduled", "Notes", "Location", "Status", "Provider", "Action"].map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody id="tb"></tbody></table></div><div id="tbe"></div>`;
+    <section class="card trk-owner" id="ownTrack" hidden></section><div class="tbl-wrap" tabindex="0" role="region" aria-label="Bookings table, scroll horizontally"><table class="bt"><caption>${bks.length} booking(s)</caption><thead><tr>${["Reference", "Customer", "Service", "Price (₹)", "Address", "Scheduled", "Notes", "Location", "Status", "Provider", "Action"].map((h) => `<th scope="col">${h}</th>`).join("")}</tr></thead><tbody id="tb"></tbody></table></div><div id="tbe"></div>`;
   };
   const fillRows = () => {
     const q = (owner.q || "").toLowerCase(), s = owner.s || "";
@@ -778,14 +793,16 @@ async function owner() {
       dl.querySelectorAll("button").forEach((x) => x.onclick = () => { const y = x.value === "y"; dl.close(); dl.remove(); if (y) act(() => api("/owner/categories/" + c.id, { method: "DELETE" }), "Category deleted."); });
       dl.addEventListener("cancel", () => dl.remove());
     });
+    SJ.ownerTracking(tab === "bookings" ? $("#ownTrack") : null, bks.filter((b) => b.status === "Accepted"));
     icons_();
   };
   await fetchAll(); draw();
   poll(async () => { if (location.pathname !== "/owner-admin" || busy || dirty || document.querySelector("dialog[open],form:focus-within,input:focus,select:focus,textarea:focus")) return; try { await fetchAll(); draw(); } catch (e) { toast(e.message); } });
 }
 
+const SJ = window.SajiloSchedule({ S, API, $, app, esc, fmt, api, toast, icons_, show, go, errBox });
 const C = window.SajiloCustomer({
-  S, API, WA, $, app, esc, inr, fmt, priceLabel, catIco, api, toast, icons_, show, go, ensureRef, errBox, shrinkImg, waLink, reviewView,
+  schedule: SJ, S, API, WA, $, app, esc, inr, fmt, priceLabel, catIco, api, toast, icons_, show, go, ensureRef, errBox, shrinkImg, waLink, reviewView,
   isBusy: () => busy, setBusy: (v) => { busy = v; },
 });
 (async () => { try { await loadSession(); } catch (e) { toast(e.message); } route(); })();

@@ -3,6 +3,8 @@ from datetime import datetime, timezone, timedelta
 from flask import Blueprint, Response, jsonify, request, g, current_app
 from .database import commission_for, get_db, categories, provider_record, BOOKING_SELECT, booking_data, booking_record
 from . import whatsapp
+from .scheduling import reserve, refresh_alerts
+from .arrival import stop_tracking
 from .security import APIError, body, text, phone, phone_key, integer, number, require_role, check_login_limit
 
 marketplace = Blueprint("marketplace", __name__, url_prefix="/sajilo-api")
@@ -233,18 +235,25 @@ def create_booking():
     db = get_db()
     with db:
         db.execute("BEGIN IMMEDIATE")
+        account = db.execute("SELECT status,auth_version FROM users WHERE id=? FOR UPDATE", (g.user["id"],)).fetchone()
+        if not account or account["status"] != "approved" or account["auth_version"] != g.user["auth_version"]:
+            raise APIError("Your account changed. Please sign in again before booking.", 401)
         if not db.execute("SELECT id FROM categories WHERE id=?", (category_id,)).fetchone():
             raise APIError("This category is no longer available.")
         if provider_id:
             approved_provider(db, provider_id, category_id)
+        refresh_alerts(db, category_id, False)
+        provider_id, slot_id, end_at = reserve(db, category_id, provider_id, date,
+                    integer(data, "slot_id") if data.get("slot_id") is not None else None)
         cursor = db.execute("""
             INSERT INTO bookings
-            (customer_id,category_id,provider_id,phone,whatsapp_phone,whatsapp_opt_in,address,city,scheduled_at,latitude,longitude,notes,price)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,(SELECT base_price FROM categories WHERE id=?))
+            (customer_id,category_id,provider_id,phone,whatsapp_phone,whatsapp_opt_in,address,city,scheduled_at,latitude,longitude,notes,slot_id,schedule_end_at,price)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT base_price FROM categories WHERE id=?))
         """, (g.user["id"], category_id, provider_id, contact,
               phone_key(whatsapp_contact) if whatsapp_contact else None, whatsapp_opt_in, address, city,
-              date.isoformat().replace("+00:00", "Z"), lat, lng, notes, category_id))
+               date.isoformat().replace("+00:00", "Z"), lat, lng, notes, slot_id, end_at, category_id))
         bid = cursor.lastrowid
+        refresh_alerts(db, category_id)
     if whatsapp_opt_in:
         try:
             notify_customer(bid, "booking request received and is waiting for Sajilo review.")
@@ -259,10 +268,13 @@ def provider_update(booking_id):
     status = body().get("status")
     if status not in ("Accepted", "Completed", "Cancelled"):
         raise APIError("Choose Accepted, Completed or Cancelled.")
+    if status == "Completed":
+        # The limiter commits its counters. Run it before taking reservation/job locks.
+        check_login_limit(f"otp:{booking_id}", "otp")
     db = get_db()
     with db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT * FROM bookings WHERE id=? AND provider_id=?",
+        row = db.execute("SELECT * FROM bookings WHERE id=? AND provider_id=? FOR UPDATE",
                          (booking_id, g.user["id"])).fetchone()
         if not row:
             raise APIError("Booking not found.", 404)
@@ -275,16 +287,20 @@ def provider_update(booking_id):
             code = str(body().get("code") or "").strip()
             if row["completion_code"] is None:
                 raise APIError("Ask the Sajilo admin to issue the completion code to the customer first.", 409)
-            check_login_limit(f"otp:{booking_id}", "otp")
             if not secrets.compare_digest(code, row["completion_code"]):
                 raise APIError("The completion code is incorrect. Ask the customer for the code.", 403)
         if row["status"] not in allowed_previous:
             expected = " or ".join(value.lower() for value in allowed_previous)
             raise APIError(f"Only {expected} bookings can be marked {status.lower()}.", 409)
+        refresh_alerts(db, row["category_id"], False)
+        if status in ("Cancelled", "Completed"):
+            stop_tracking(db, booking_id, "Location sharing ended because the booking ended.",
+                          "completed" if status == "Completed" else "stopped")
         db.execute("UPDATE bookings SET status=?,completion_code=CASE WHEN ?='Completed' THEN NULL ELSE completion_code END WHERE id=?",
                    (status, status, booking_id))
         if status == "Completed":
             db.execute("UPDATE bookings SET commission_percent=? WHERE id=?", (commission_for(db, row["provider_id"]), booking_id))
+        refresh_alerts(db, row["category_id"])
     messages = {"Accepted": "your provider has accepted the job.", "Completed": "the work is marked complete. Please rate it in the app.",
                 "Cancelled": "the provider cancelled this booking. Sajilo will help you."}
     notify_customer(booking_id, messages[status])
@@ -297,13 +313,16 @@ def customer_cancel(booking_id):
     db = get_db()
     with db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT status FROM bookings WHERE id=? AND customer_id=?",
+        row = db.execute("SELECT status,category_id FROM bookings WHERE id=? AND customer_id=? FOR UPDATE",
                          (booking_id, g.user["id"])).fetchone()
         if not row:
             raise APIError("Booking not found.", 404)
         if row["status"] not in ("Pending", "Approved", "Accepted"):
             raise APIError("Only active bookings can be cancelled.", 409)
+        refresh_alerts(db, row["category_id"], False)
+        stop_tracking(db, booking_id, "The customer cancelled this booking.")
         db.execute("UPDATE bookings SET status='Cancelled',completion_code=NULL WHERE id=?", (booking_id,))
+        refresh_alerts(db, row["category_id"])
     return jsonify(booking_record(booking_id, keep_code=True))
 
 

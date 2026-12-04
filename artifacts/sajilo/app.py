@@ -11,6 +11,8 @@ from server.owner import owner
 from server.payments import payments
 from server.whatsapp_webhook import whatsapp_webhook
 from server.customer import customer
+from server.scheduling import scheduling
+from server.arrival import arrival, purge_locations, start_retention_worker
 
 
 def create_app():
@@ -39,6 +41,9 @@ def create_app():
     app.register_blueprint(payments)
     app.register_blueprint(whatsapp_webhook)
     app.register_blueprint(customer)
+    app.register_blueprint(scheduling)
+    app.register_blueprint(arrival)
+    start_retention_worker()
 
     @app.cli.command("cleanup-customer-photos")
     def cleanup_customer_photos():
@@ -46,6 +51,13 @@ def create_app():
         from server.customer_storage import cleanup
         from server.database import get_db
         cleanup(get_db(), limit=100)
+
+    @app.cli.command("cleanup-provider-locations")
+    def cleanup_provider_locations():
+        """Purge old latest-point coordinates even when nobody reads their booking."""
+        from server.database import get_db
+        with get_db() as db:
+            purge_locations(db)
 
     @app.errorhandler(APIError)
     def api_error(error):
@@ -106,6 +118,8 @@ def create_app():
     @app.get("/dashboard")
     @app.get("/profile")
     @app.get("/favorites")
+    @app.get("/schedule")
+    @app.get("/alerts")
     @app.get("/provider/login")
     @app.get("/provider/register")
     @app.get("/provider/dashboard")

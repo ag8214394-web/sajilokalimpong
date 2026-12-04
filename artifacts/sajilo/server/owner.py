@@ -8,6 +8,8 @@ from datetime import date, datetime, timedelta, timezone
 from .database import commission_for, membership_fees, IntegrityError, get_db, categories, provider_record, booking_record
 from .security import APIError, body, text, number, integer, email, optional_email, phone, phone_key, password, require_role
 from .marketplace import approved_provider, notify_customer
+from .scheduling import refresh_alerts, validate_assignment
+from .arrival import stop_tracking
 from . import whatsapp
 from .whatsapp_tracking import recent_messages
 
@@ -157,6 +159,8 @@ def delete_customer(customer_id):
         db.execute("DELETE FROM customer_profiles WHERE user_id=?", (customer_id,))
         db.execute("DELETE FROM customer_favorite_services WHERE customer_id=?", (customer_id,))
         db.execute("DELETE FROM customer_favorite_providers WHERE customer_id=?", (customer_id,))
+        db.execute("DELETE FROM availability_subscriptions WHERE customer_id=?", (customer_id,))
+        db.execute("DELETE FROM availability_notifications WHERE customer_id=?", (customer_id,))
         db.execute("""
             UPDATE users
             SET name='Deleted customer',email=NULL,mobile='',phone_key=NULL,
@@ -201,12 +205,14 @@ def update_provider(provider_id):
         db.execute("BEGIN IMMEDIATE")
         if not provider_record(provider_id):
             raise APIError("Provider not found.", 404)
+        refresh_alerts(db, notify=False)
         if status == "rejected" and db.execute(
             "SELECT 1 FROM bookings WHERE provider_id=? AND status IN ('Approved','Accepted')", (provider_id,)
         ).fetchone():
             raise APIError("Reassign or cancel this provider's active bookings before rejecting them.", 409)
         db.execute("UPDATE users SET status=?,auth_version=auth_version+1 WHERE id=? AND role='provider'",
                    (status, provider_id))
+        refresh_alerts(db)
     return jsonify(provider_record(provider_id, private=True))
 
 
@@ -227,6 +233,7 @@ def delete_provider(provider_id):
         ).fetchone()
         if active:
             raise APIError("Reassign or cancel this provider's active bookings before deleting them.", 409)
+        refresh_alerts(db, notify=False)
 
         # Keep attribution on old booking records while removing the provider account.
         db.execute("""
@@ -240,6 +247,7 @@ def delete_provider(provider_id):
         """, (provider_id,))
         db.execute("DELETE FROM provider_profiles WHERE user_id=?", (provider_id,))
         db.execute("DELETE FROM users WHERE id=? AND role='provider'", (provider_id,))
+        refresh_alerts(db)
     return jsonify(message="Provider deleted. Booking history was retained.")
 
 
@@ -287,7 +295,7 @@ def update_booking(booking_id):
     db = get_db()
     with db:
         db.execute("BEGIN IMMEDIATE")
-        row = db.execute("SELECT * FROM bookings WHERE id=?", (booking_id,)).fetchone()
+        row = db.execute("SELECT * FROM bookings WHERE id=? FOR UPDATE", (booking_id,)).fetchone()
         if not row:
             raise APIError("Booking not found.", 404)
         if row["status"] == "Completed":
@@ -313,6 +321,12 @@ def update_booking(booking_id):
         # Reassigning accepted work makes the new provider accept it themselves.
         if provider_id != row["provider_id"] and status == "Accepted":
             status = "Approved"
+        if provider_id != row["provider_id"] or (row["status"] == "Cancelled" and status != "Cancelled"):
+            validate_assignment(db, row, provider_id, status)
+        refresh_alerts(db, row["category_id"], False)
+        if status != "Accepted" or provider_id != row["provider_id"]:
+            stop_tracking(db, booking_id, "Sharing ended because the job status or assigned provider changed.",
+                          "completed" if status == "Completed" else "stopped")
         price = row["price"]
         if "price" in data:
             price = None if data["price"] is None else number(data, "price", 0, 1000000)
@@ -327,6 +341,7 @@ def update_booking(booking_id):
                    (provider_id, provider_id, status, price, booking_id))
         if status == "Completed":
             db.execute("UPDATE bookings SET commission_percent=? WHERE id=?", (commission_for(db, provider_id), booking_id))
+        refresh_alerts(db, row["category_id"])
     if status != row["status"]:
         notify_customer(booking_id, {"Approved": "approved. A provider is assigned to your job.", "Completed": "the work is marked complete. Please rate it in the app.",
                                      "Cancelled": "this booking was cancelled by Sajilo.", "Pending": "is back in review."}.get(status, f"status is now {status}."))

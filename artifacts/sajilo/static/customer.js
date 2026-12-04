@@ -23,10 +23,12 @@ window.SajiloCustomer = function (core) {
   // Any async result is dropped when one of those changed while it was in flight.
   const token = () => ({ epoch, uid: S.user ? S.user.id : null, role: S.user ? S.user.role : null, path: location.pathname });
   const alive = (t) => t.epoch === epoch && !!S.user && S.user.id === t.uid && S.user.role === t.role && location.pathname === t.path;
-  function closeDialog() { const d = document.getElementById("bkDialog"); if (d) { if (d.open) d.close(); d.remove(); } }
+  const SJ = core.schedule;
+  function closeDialog() { if (SJ) SJ.stopViewer("dlg"); const d = document.getElementById("bkDialog"); if (d) { if (d.open) d.close(); d.remove(); } }
   function leave() {
     closeDialog();
     if (activeXhr) { try { activeXhr.abort(); } catch {} activeXhr = null; }
+    if (SJ) SJ.leave();
   }
   function reset() {
     epoch++;
@@ -34,6 +36,7 @@ window.SajiloCustomer = function (core) {
     hist.view = "all"; hist.status = ""; hist.q = ""; histUid = null;
     favBusy = false;
     leave();
+    if (SJ) SJ.reset();
   }
 
   /* ---------- favorites state ---------- */
@@ -155,7 +158,7 @@ window.SajiloCustomer = function (core) {
     const code = d.completion_code && CURRENT.includes(d.status) ? `<div class="note">Completion code: <strong style="font-size:1.3rem;letter-spacing:.2em">${esc(d.completion_code)}</strong><br><small>Share only after the work is finished.</small></div>` : "";
     return `<div class="bk-top"><div><span class="ref">${esc(d.reference)}</span><h2 id="dlg-h" style="font-size:1.6rem;margin:4px 0 0">${esc(d.category_name)}</h2></div><span class="badge s-${esc(d.status)}">${esc(d.status)}</span></div>
     <dl class="dl">${row("Requested", d.created_at ? esc(fmt(d.created_at)) : "")}${row("Scheduled for", esc(fmt(d.scheduled_at)))}${row("Address", esc(d.address) + ", " + esc(d.city))}${row("Map pin", d.latitude != null ? `<a href="https://www.google.com/maps/search/?api=1&query=${Number(d.latitude)},${Number(d.longitude)}" target="_blank" rel="noopener">${Number(d.latitude).toFixed(5)}, ${Number(d.longitude).toFixed(5)}</a>` : "")}${row("Contact phone", esc(d.phone))}${row("Notes", esc(d.notes))}${row(d.price_set ? "Price" : "Indicative price", d.price != null ? inr(d.price) : "Quote pending")}${row("Payment", pay)}${row("Provider", d.provider_name ? esc(d.provider_name) + (d.provider_available ? "" : ` <span class="badge s-Cancelled">No longer available</span>`) : "Awaiting provider match")}</dl>
-    ${code}${reviewView(d)}${contactBlock(d)}
+    ${d.status === "Accepted" ? `<section class="trk-view" id="dlTrack" aria-live="polite" aria-label="Provider live location"><div class="skel" style="height:60px"></div></section>` : ""}${code}${reviewView(d)}${contactBlock(d)}
     <div class="actions" style="margin-top:14px"><a class="btn sm" href="/book?reorder_id=${d.id}" data-link data-close><i data-lucide="repeat"></i> Book again</a><button class="btn alt sm" type="button" data-close>Close</button></div>`;
   }
   async function openDetail(id) {
@@ -166,11 +169,11 @@ window.SajiloCustomer = function (core) {
     const p = new URLSearchParams(location.search); p.set("booking_id", id);
     history.replaceState(history.state, "", location.pathname + "?" + p);
     const close = () => { if (dl.open) dl.close(); };
-    dl.addEventListener("close", () => { dl.remove(); const q = new URLSearchParams(location.search); q.delete("booking_id"); if (location.pathname === "/dashboard") history.replaceState(history.state, "", location.pathname + (q.toString() ? "?" + q : "")); });
+    dl.addEventListener("close", () => { if (SJ) SJ.stopViewer("dlg"); dl.remove(); const q = new URLSearchParams(location.search); q.delete("booking_id"); if (location.pathname === "/dashboard") history.replaceState(history.state, "", location.pathname + (q.toString() ? "?" + q : "")); });
     dl.addEventListener("click", (e) => { if (e.target === dl || e.target.closest("[data-close]")) close(); });
     const t = token();
     const load = async () => {
-      try { const d = await api("/customer/bookings/" + encodeURIComponent(id)); if (!alive(t) || !dl.isConnected) return; dl.innerHTML = detailHtml(d); }
+      try { const d = await api("/customer/bookings/" + encodeURIComponent(id)); if (!alive(t) || !dl.isConnected) return; dl.innerHTML = detailHtml(d); if (SJ) { if (d.status === "Accepted") SJ.watchTracking($("#dlTrack", dl), d.id, "dlg"); else SJ.stopViewer("dlg"); } }
       catch (er) { if (!alive(t) || !dl.isConnected) return; dl.innerHTML = `<h2 id="dlg-h" style="font-size:1.4rem">Booking details</h2>${errBox(er.message)}<div class="actions"><button class="btn sm" type="button" id="dlRetry">Try again</button><button class="btn alt sm" type="button" data-close>Close</button></div>`; $("#dlRetry", dl).onclick = load; }
       icons_();
     };
