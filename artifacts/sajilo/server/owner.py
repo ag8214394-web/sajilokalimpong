@@ -10,6 +10,8 @@ from .security import APIError, body, text, number, integer, email, optional_ema
 from .marketplace import approved_provider, notify_customer
 from .scheduling import refresh_alerts, validate_assignment
 from .arrival import stop_tracking
+from .referrals import process_event, retire_customer, paise
+from . import credits
 from . import whatsapp
 from .whatsapp_tracking import recent_messages
 
@@ -161,6 +163,7 @@ def delete_customer(customer_id):
         db.execute("DELETE FROM customer_favorite_providers WHERE customer_id=?", (customer_id,))
         db.execute("DELETE FROM availability_subscriptions WHERE customer_id=?", (customer_id,))
         db.execute("DELETE FROM availability_notifications WHERE customer_id=?", (customer_id,))
+        retire_customer(db, customer_id)
         db.execute("""
             UPDATE users
             SET name='Deleted customer',email=NULL,mobile='',phone_key=NULL,
@@ -176,7 +179,7 @@ def delete_customer(customer_id):
 @require_role("admin")
 def online_payments():
     rows = get_db().execute("""
-        SELECT p.id,p.kind,p.membership_plan,p.amount_paise,p.currency,p.razorpay_order_id,
+        SELECT p.id,p.kind,p.membership_plan,p.amount_paise,p.gross_paise,p.credit_paise,p.currency,p.razorpay_order_id,
                p.razorpay_payment_id,p.status,p.created_at,p.paid_at,
                COALESCE(u.name,'Deleted account') AS payer_name,
                CASE WHEN p.booking_id IS NOT NULL THEN 'SJL-'||LPAD(p.booking_id::text,5,'0') END
@@ -311,6 +314,8 @@ def update_booking(booking_id):
         }
         if status not in transitions[row["status"]]:
             raise APIError("This booking status transition is not allowed.", 409)
+        if row["status"] == "Cancelled" and status != "Cancelled" and row["credit_restored_paise"]:
+            raise APIError("Credits were returned for this booking. Create a new request instead of reopening it.", 409)
         provider_id = row["provider_id"]
         if "provider_id" in data:
             provider_id = None if data["provider_id"] is None else integer(data, "provider_id")
@@ -330,6 +335,9 @@ def update_booking(booking_id):
         price = row["price"]
         if "price" in data:
             price = None if data["price"] is None else number(data, "price", 0, 1000000)
+            if price != row["price"] and (row["payment_status"] == "Paid" or db.execute(
+                    "SELECT 1 FROM credit_redemptions WHERE booking_id=? AND status IN ('reserved','spent')", (booking_id,)).fetchone()):
+                raise APIError("A paid or credit-reserved booking price cannot be changed.", 409)
         db.execute("""UPDATE bookings
                       SET provider_id=?,
                           provider_name_snapshot=COALESCE(
@@ -341,6 +349,9 @@ def update_booking(booking_id):
                    (provider_id, provider_id, status, price, booking_id))
         if status == "Completed":
             db.execute("UPDATE bookings SET commission_percent=? WHERE id=?", (commission_for(db, provider_id), booking_id))
+        if status == "Cancelled":
+            credits.restore_booking(db, booking_id)
+        process_event(db, booking_id)
         refresh_alerts(db, row["category_id"])
     if status != row["status"]:
         notify_customer(booking_id, {"Approved": "approved. A provider is assigned to your job.", "Completed": "the work is marked complete. Please rate it in the app.",
@@ -392,15 +403,22 @@ def set_payment(booking_id):
     with db:
         db.execute("BEGIN IMMEDIATE")
         row = db.execute(
-            "SELECT status,payment_status,payment_method FROM bookings WHERE id=? FOR UPDATE",
+            "SELECT status,payment_status,payment_method,price FROM bookings WHERE id=? FOR UPDATE",
             (booking_id,),
         ).fetchone()
         if not row:
             raise APIError("Booking not found.", 404)
         if row["status"] == "Cancelled":
             raise APIError("Cancelled bookings cannot take payments.", 409)
-        if status == "Unpaid" and row["payment_method"] == "Razorpay":
+        if status == "Unpaid" and row["payment_method"] in ("Razorpay", "Credits"):
             raise APIError("Do not mark a captured Razorpay payment unpaid. Review or refund it in Razorpay Dashboard.", 409)
+        if row["payment_method"] in ("Razorpay", "Credits"):
+            raise APIError("This booking was already settled online. Do not overwrite its payment method.", 409)
+        if db.execute("SELECT 1 FROM credit_redemptions WHERE booking_id=? AND status='reserved'", (booking_id,)).fetchone():
+            raise APIError("Credits are reserved by an open checkout. Resolve that checkout first.", 409)
+        cash = paise(row["price"]) if status == "Paid" and row["price"] is not None else None
+        if status == "Paid" and cash is None:
+            raise APIError("Set the final price before recording payment.", 409)
         if status == "Paid" and row["payment_status"] != "Paid" and db.execute("""
             SELECT 1 FROM payment_orders
             WHERE booking_id=? AND status IN ('creating','created') LIMIT 1
@@ -409,6 +427,8 @@ def set_payment(booking_id):
         db.execute("""UPDATE bookings SET payment_status=?,payment_method=?,
                       paid_at=CASE WHEN ?='Paid' THEN to_char(now() AT TIME ZONE 'utc','YYYY-MM-DD"T"HH24:MI:SS"Z"') ELSE NULL END
                       WHERE id=?""", (status, method, status, booking_id))
+        db.execute("UPDATE bookings SET cash_paid_paise=? WHERE id=?", (cash, booking_id))
+        process_event(db, booking_id)
     return jsonify(booking_record(booking_id, keep_code=True))
 
 

@@ -105,6 +105,8 @@ def _checkout_response(row, key_id, amount, description):
         "key_id": key_id,
         "order_id": row["razorpay_order_id"],
         "amount": row["amount_paise"],
+        "gross_paise": row.get("gross_paise") or row["amount_paise"],
+        "credit_paise": row.get("credit_paise", 0),
         "currency": "INR",
         "description": description,
         "prefill": {
@@ -170,29 +172,25 @@ def _reserve_order(kind, amount_paise, booking_id=None, provider_id=None, plan=N
 @payments.post("/bookings/<int:booking_id>/order")
 @require_role("customer")
 def create_booking_order(booking_id):
+    from .booking_payments import create_order
+    data = body()
+    use = data.get("use_credits", False)
+    if not isinstance(use, bool):
+        raise APIError("Choose whether to use credits.")
+    return jsonify(create_order(booking_id, use))
+
+
+@payments.get("/bookings/<int:booking_id>/quote")
+@require_role("customer")
+def booking_quote(booking_id):
+    from .booking_payments import quote
+    use = request.args.get("use_credits", "false")
+    if use not in ("true", "false"):
+        raise APIError("Choose whether to use credits.")
     with get_db() as db:
         db.execute("BEGIN IMMEDIATE")
-        booking = db.execute("""
-            SELECT id,customer_id,status,payment_status,price,category_id
-            FROM bookings WHERE id=? AND customer_id=? FOR UPDATE
-        """, (booking_id, g.user["id"])).fetchone()
-        if not booking:
-            raise APIError("Booking not found.", 404)
-        if booking["status"] == "Cancelled":
-            raise APIError("Cancelled bookings cannot be paid.", 409)
-        if booking["payment_status"] == "Paid":
-            raise APIError("This booking is already marked as paid.", 409)
-        if booking["status"] not in ("Approved", "Accepted", "Completed"):
-            raise APIError("Online payment is available after Sajilo approves the booking.", 409)
-        if booking["price"] is None:
-            raise APIError("Sajilo must set the final booking price before payment.", 409)
-        if Decimal(str(booking["price"])) < 1:
-            raise APIError(
-                "This booking has a ₹0 price, so no online payment is due. Contact Sajilo if the amount is incorrect.",
-                409,
-            )
-        amount = _amount_paise(booking["price"])
-    return jsonify(_reserve_order("booking", amount, booking_id=booking_id))
+        result = quote(db, booking_id, use == "true")
+    return jsonify(result)
 
 
 @payments.post("/membership/order")
@@ -244,6 +242,9 @@ def _mark_captured(payment_ref, payment):
 
         conflict = None
         if order["kind"] == "booking":
+            from .booking_payments import credit_capture_problem
+            from .referrals import paise, process_event
+            from . import credits
             payer = db.execute(
                 "SELECT role,status FROM users WHERE id=?", (order["user_id"],)
             ).fetchone()
@@ -265,13 +266,21 @@ def _mark_captured(payment_ref, payment):
                 conflict = "The booking was cancelled before payment confirmation."
             elif booking["payment_status"] == "Paid" and booking["payment_method"] != "Razorpay":
                 conflict = "The booking was marked paid separately while checkout was open."
-            elif booking["price"] is None or _amount_paise(booking["price"]) != order["amount_paise"]:
+            elif booking["price"] is None or paise(booking["price"]) != (order["gross_paise"] or order["amount_paise"]):
                 conflict = "The booking price changed while checkout was open."
+            elif credit_capture_problem(db, order):
+                conflict = "The credit reservation was released or changed before capture."
             else:
+                if order["credit_redemption_id"]:
+                    credits.transition(db, order["credit_redemption_id"], "spend")
                 db.execute("""
-                    UPDATE bookings SET payment_status='Paid',payment_method='Razorpay',paid_at=?
+                    UPDATE bookings SET payment_status='Paid',payment_method='Razorpay',paid_at=?,
+                        credit_paid_paise=?,cash_paid_paise=?
                     WHERE id=? AND payment_status='Unpaid'
-                """, (datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"), booking["id"]))
+                """, (datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                      order["credit_paise"], order["amount_paise"], booking["id"]))
+            if conflict and order["credit_redemption_id"]:
+                credits.transition(db, order["credit_redemption_id"], "release")
         else:
             provider = db.execute(
                 "SELECT id,status FROM users WHERE id=? AND role='provider' FOR UPDATE",
@@ -298,6 +307,10 @@ def _mark_captured(payment_ref, payment):
             UPDATE payment_orders SET status=?,razorpay_payment_id=?,paid_at=?
             WHERE id=?
         """, (state, payment_id, now, payment_ref))
+        from .booking_payments import apply_early_refunds
+        apply_early_refunds(db, payment_id)
+        if not conflict and order["kind"] == "booking":
+            process_event(db, order["booking_id"])
     if conflict:
         LOGGER.warning("Captured Razorpay payment %s needs owner review: %s", payment_id, conflict)
         return {"status": "paid_conflict", "message": "Payment was captured but needs Sajilo owner review."}
@@ -364,12 +377,21 @@ def razorpay_webhook():
         raise APIError("Invalid Razorpay webhook payload.", 400)
     kind = event.get("event")
     payload = event.get("payload")
+    if kind == "refund.processed":
+        from .booking_payments import processed_refund
+        refund_payload = payload.get("refund") if isinstance(payload, dict) else None
+        refund = refund_payload.get("entity") if isinstance(refund_payload, dict) else None
+        if not isinstance(refund, dict):
+            raise APIError("Refund event was incomplete.")
+        with get_db() as db:
+            processed_refund(db, refund)
+        return jsonify(received=True)
     payment_payload = payload.get("payment") if isinstance(payload, dict) else None
     entity = payment_payload.get("entity") if isinstance(payment_payload, dict) else None
     if not isinstance(entity, dict):
         return jsonify(received=True)
     order = get_db().execute(
-        "SELECT id,status FROM payment_orders WHERE razorpay_order_id=?",
+        "SELECT id,status,credit_redemption_id FROM payment_orders WHERE razorpay_order_id=?",
         (entity.get("order_id"),),
     ).fetchone()
     if not order:
@@ -378,8 +400,12 @@ def razorpay_webhook():
         _mark_captured(order["id"], entity)
     elif kind == "payment.failed" and order["status"] not in ("paid", "paid_conflict"):
         with get_db() as db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("""
                 UPDATE payment_orders SET status='failed'
                 WHERE id=? AND status IN ('creating','created','failed')
             """, (order["id"],))
+            if order["credit_redemption_id"]:
+                from . import credits
+                credits.transition(db, order["credit_redemption_id"], "release")
     return jsonify(received=True)

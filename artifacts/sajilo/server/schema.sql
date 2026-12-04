@@ -251,3 +251,111 @@ CREATE TABLE IF NOT EXISTS booking_tracking (
     reason TEXT NOT NULL DEFAULT ''
 );
 ALTER TABLE booking_tracking ADD COLUMN IF NOT EXISTS last_sent_at BIGINT;
+
+-- Versioned referral terms and append-only money facts. No rewards enabled/seeded.
+CREATE TABLE IF NOT EXISTS referral_programs (
+    id TEXT PRIMARY KEY,
+    rules TEXT NOT NULL,
+    created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS referral_codes (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    code TEXT NOT NULL UNIQUE,
+    identity_key TEXT NOT NULL,
+    revoked BOOLEAN NOT NULL DEFAULT FALSE
+);
+CREATE TABLE IF NOT EXISTS referral_claim_keys (
+    key TEXT PRIMARY KEY,
+    created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS referrals (
+    id TEXT PRIMARY KEY,
+    referrer_id INTEGER NOT NULL REFERENCES users(id),
+    referrer_key TEXT NOT NULL,
+    invitee_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+    program_id TEXT NOT NULL REFERENCES referral_programs(id),
+    status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending','credited','reversed','ineligible')),
+    reason TEXT NOT NULL DEFAULT '',
+    qualifying_booking_id INTEGER REFERENCES bookings(id),
+    created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS referrals_referrer_idx ON referrals(referrer_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS credit_grants (
+    id TEXT PRIMARY KEY,
+    customer_id INTEGER NOT NULL REFERENCES users(id),
+    referral_id TEXT NOT NULL UNIQUE REFERENCES referrals(id),
+    amount_paise BIGINT NOT NULL CHECK(amount_paise>0),
+    expires_at BIGINT NOT NULL,
+    created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS credit_grants_customer_idx ON credit_grants(customer_id,expires_at);
+CREATE TABLE IF NOT EXISTS credit_redemptions (
+    id TEXT PRIMARY KEY,
+    booking_id INTEGER NOT NULL REFERENCES bookings(id),
+    customer_id INTEGER NOT NULL REFERENCES users(id),
+    payment_ref TEXT UNIQUE,
+    status TEXT NOT NULL CHECK(status IN ('reserved','spent','released','restored')),
+    amount_paise BIGINT NOT NULL CHECK(amount_paise>0),
+    total_paise BIGINT NOT NULL CHECK(total_paise>=amount_paise),
+    created_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS credit_redemptions_active_booking_idx
+    ON credit_redemptions(booking_id) WHERE status IN ('reserved','spent');
+CREATE TABLE IF NOT EXISTS credit_allocations (
+    redemption_id TEXT NOT NULL REFERENCES credit_redemptions(id),
+    grant_id TEXT NOT NULL REFERENCES credit_grants(id),
+    amount_paise BIGINT NOT NULL CHECK(amount_paise>0),
+    PRIMARY KEY(redemption_id,grant_id)
+);
+CREATE TABLE IF NOT EXISTS credit_entries (
+    id TEXT PRIMARY KEY,
+    customer_id INTEGER NOT NULL REFERENCES users(id),
+    grant_id TEXT NOT NULL REFERENCES credit_grants(id),
+    redemption_id TEXT REFERENCES credit_redemptions(id),
+    booking_id INTEGER REFERENCES bookings(id),
+    kind TEXT NOT NULL CHECK(kind IN ('issue','reserve','release','spend','revoke','restore')),
+    amount_paise BIGINT NOT NULL,
+    event_key TEXT NOT NULL UNIQUE,
+    created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS credit_entries_customer_idx ON credit_entries(customer_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS credit_entries_grant_idx ON credit_entries(grant_id);
+CREATE OR REPLACE FUNCTION reject_credit_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'Credit and referral money facts are append-only'; END; $$;
+DROP TRIGGER IF EXISTS credit_entries_immutable ON credit_entries;
+CREATE TRIGGER credit_entries_immutable BEFORE UPDATE OR DELETE ON credit_entries
+    FOR EACH ROW EXECUTE FUNCTION reject_credit_mutation();
+DROP TRIGGER IF EXISTS credit_grants_immutable ON credit_grants;
+CREATE TRIGGER credit_grants_immutable BEFORE UPDATE OR DELETE ON credit_grants
+    FOR EACH ROW EXECUTE FUNCTION reject_credit_mutation();
+DROP TRIGGER IF EXISTS referral_programs_immutable ON referral_programs;
+CREATE TRIGGER referral_programs_immutable BEFORE UPDATE OR DELETE ON referral_programs
+    FOR EACH ROW EXECUTE FUNCTION reject_credit_mutation();
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS gross_paise BIGINT;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS credit_paise BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS use_credits BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE payment_orders ADD COLUMN IF NOT EXISTS credit_redemption_id TEXT REFERENCES credit_redemptions(id);
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS credit_paid_paise BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS credit_restored_paise BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS cash_paid_paise BIGINT;
+ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_refunded_paise BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_payment_method_check;
+ALTER TABLE bookings ADD CONSTRAINT bookings_payment_method_check
+    CHECK(payment_method IS NULL OR payment_method IN ('Cash','UPI','Other','Razorpay','Credits'));
+CREATE TABLE IF NOT EXISTS payment_refunds (
+    id TEXT PRIMARY KEY,
+    payment_ref TEXT NOT NULL REFERENCES payment_orders(id),
+    amount_paise BIGINT NOT NULL CHECK(amount_paise>0),
+    created_at BIGINT NOT NULL
+);
+-- Verified refund facts may arrive before their payment-captured callback.
+CREATE TABLE IF NOT EXISTS gateway_refund_events (
+    id TEXT PRIMARY KEY,
+    payment_id TEXT NOT NULL,
+    amount_paise BIGINT NOT NULL CHECK(amount_paise>0),
+    created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS gateway_refund_events_payment_idx ON gateway_refund_events(payment_id);
+DROP TRIGGER IF EXISTS credit_allocations_immutable ON credit_allocations;
+CREATE TRIGGER credit_allocations_immutable BEFORE UPDATE OR DELETE ON credit_allocations
+    FOR EACH ROW EXECUTE FUNCTION reject_credit_mutation();

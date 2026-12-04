@@ -39,6 +39,7 @@ def register():
     hashed = generate_password_hash(secret)
     try:
         with db:
+            db.execute("BEGIN IMMEDIATE")
             cursor = db.execute("""
                 INSERT INTO users(name,email,mobile,phone_key,password_hash,role,status)
                 VALUES (?,?,?,?,?,?,?)
@@ -47,6 +48,9 @@ def register():
             if profile:
                 db.execute("INSERT INTO provider_profiles(user_id,category_id,city,experience,bio) VALUES (?,?,?,?,?)",
                            (uid, *profile))
+            elif data.get("referral_code"):
+                from .referrals import attach_signup
+                attach_signup(db, uid, data)
     except IntegrityError:
         raise APIError("An account with this mobile number or email already exists.", 409)
     row = db.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
