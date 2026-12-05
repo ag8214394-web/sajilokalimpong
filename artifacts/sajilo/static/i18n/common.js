@@ -23,6 +23,7 @@ SajiloI18n.add("common", {
   "Payments verified server-side": ["भुगतान सर्वर पर सत्यापित", "भुक्तानी सर्भरमा प्रमाणित"],
   "Razorpay official website": ["Razorpay की आधिकारिक वेबसाइट", "Razorpay को आधिकारिक वेबसाइट"],
   "Razorpay logo": ["Razorpay लोगो", "Razorpay लोगो"],
+  "Sajilo on Instagram": ["Instagram पर Sajilo", "Instagram मा Sajilo"],
   "Owner tools are shown in English only.": ["मालिक के टूल केवल अंग्रेज़ी में दिखाए जाते हैं।", "मालिकका उपकरणहरू अंग्रेजीमा मात्र देखाइन्छन्।"],
   "Language changed. This page keeps your entries; the rest switches after you save or leave it.": ["भाषा बदली गई। आपकी भरी जानकारी इस पेज पर बनी रहेगी; बाकी हिस्सा सेव करने या पेज छोड़ने के बाद बदलेगा।", "भाषा परिवर्तन भयो। तपाईंले भरेका कुरा यही पृष्ठमा रहन्छन्; बाँकी भाग सेभ गरेपछि वा पृष्ठ छोडेपछि बदलिन्छ।"],
   /* nav */
