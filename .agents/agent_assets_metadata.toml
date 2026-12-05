@@ -192,3 +192,17 @@ mtime_ms = 1794117681629
 storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/d40dcf84-14a1-416f-a483-6a143e28fff6/fda0abc6-beae-4c18-a693-bb2216062625"
 storage_version_token = "1794117684395667"
 content_type = "video/mp4"
+
+[[outputs]]
+id = "AFI3IkoXfz8g27DfnirTH"
+uri = "file://generated-artifacts/sajilo-android/Sajilo-1.2.3.aab"
+type = "unspecified"
+title = "Sajilo Android update AAB"
+description = "Signed Google Play release bundle, version 1.2.3 (version code 6)."
+logical_id = "53f30052-84a5-4b8c-8450-3e855f83ace6"
+content_hash = "sha256:a19e66c83bb88319ec16c082b486e1b71fcf7ad3c4c8098e90d15d6a8ee4fd2e"
+size = 13505
+mtime_ms = 1796434211069
+storage_uri = "gcs://replit-rams-assets-sisko/rams/assets/repl:a946f243-0edf-4aa7-bd88-2579647ce922/53f30052-84a5-4b8c-8450-3e855f83ace6/ef52e1c6-b5b0-40a2-bff5-3913fe569091"
+storage_version_token = "1796434249285508"
+content_type = "application/octet-stream"

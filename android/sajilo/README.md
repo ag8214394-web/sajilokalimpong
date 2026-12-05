@@ -5,7 +5,7 @@ This is a native Android WebView container for the existing, real Sajilo web app
 ## Release identity
 - App: Sajilo
 - Package: `com.sajilokalimpong`
-- Version: 1.1.0 (versionCode 2)
+- Version: 1.2.3 (versionCode 6)
 - Minimum Android: 7.0 / API 24
 - Target Android: 16 / API 36
 - Server: the published URL obtained from Replit's deployment service
@@ -13,14 +13,14 @@ This is a native Android WebView container for the existing, real Sajilo web app
 The package name becomes permanent after the first Play upload. If replacing an existing listing, change it to that listing's package name **and use its existing upload key** before building.
 
 ## Signing and updates
-Set `SAJILO_ANDROID_KEYSTORE_PASSWORD` in Replit Secrets. The build script reads it directly without printing it or saving plaintext passwords.
+Set `SAJILO_ANDROID_KEYSTORE_PASSWORD` in Replit Secrets. The build script reads it directly without printing it or saving plaintext passwords. The original upload key must exist at `.local/signing/sajilo-upload.jks`; the build intentionally stops rather than generating a replacement key.
 
 Run `bash android/sajilo/build-release.sh` from the workspace root.
 
-The first run creates an upload key under `.local/signing/` (ignored by Git). Never generate a new key for routine updates. Keep a private backup of this key and your password. Use Play App Signing. Do not publish the key in the Library or source ZIP. Increment versionCode for every subsequent upload.
+Keep a private backup of the upload key and its password. Use Play App Signing. Do not publish the key in the Library or source ZIP. Increment versionCode for every subsequent upload.
 
 ## Output
-- `deliverables/sajilo-android/Sajilo-1.1.0.aab`: upload this file to Play Console.
+- `generated-artifacts/sajilo-android/Sajilo-1.2.3.aab`: upload this file to Play Console.
 
 The file exists only after a successful release build. Source code or an unsigned bundle is not an upload-ready substitute.
 
