@@ -28,6 +28,7 @@ window.SajiloSchedule = function (core) {
     let seq = 0, sel = null, data = null;
     const chips = Array.from({ length: 7 }, (_, i) => addDays(min, i));
     root.innerHTML = `<fieldset class="slot-pick"><legend>${T("Date and time")} <small class="muted">${T("(India time, IST)")}</small></legend>
+      <p class="muted">${T("Customer booking window: every day, 9:00 AM–6:00 PM IST. Only published slots can be booked.")}</p>
       <div class="day-chips" role="group" aria-label="${T("Quick dates")}">${chips.map((d, i) => `<button type="button" class="day-chip" data-day="${d}" aria-pressed="false"><small>${i === 0 ? T("Today") : i === 1 ? T("Tomorrow") : esc(dayLabel(d, { weekday: "short" }))}</small><strong>${esc(dayLabel(d, { day: "numeric", month: "short" }))}</strong></button>`).join("")}</div>
       <div class="field" style="margin:10px 0 0"><label for="sdate">${T("Or pick any date")}</label><input id="sdate" type="date" min="${min}" max="${max}" value="${min}"></div>
       <div id="slotList" class="slot-list" aria-live="polite"><p class="slot-hint"><i data-lucide="calendar-search"></i> ${T("Choose a date to check availability.")}</p></div></fieldset>`;
@@ -163,7 +164,8 @@ window.SajiloSchedule = function (core) {
     const catSel = owner ? `<select id="nsCat" name="category_id" required><option value="">${T("Choose a service")}</option>${cats.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>`
       : `<input type="hidden" id="nsCat" value="${own ? own.category_id : ""}"><input value="${esc(own ? catName(own.category_id) : "")}" readonly aria-readonly="true" id="nsCatShow">`;
     show(`<div class="wrap page-head"><p class="eyebrow" style="color:var(--red)">${owner ? "Owner" : "Provider"} schedule</p><h1 style="font-size:clamp(2rem,5vw,3.2rem)">${T("Working times")}</h1>
-      <p class="muted lead-sm">${T("Add each working slot one by one. Customers can only book times listed here.")} <strong>${T("All times are India Standard Time (IST, UTC+05:30)")}</strong>${T(", whatever this device's clock says.")}</p></div>
+      <p class="muted lead-sm">${T("Add each working slot one by one. Customers can only book times listed here.")} <strong>${T("All times are India Standard Time (IST, UTC+05:30)")}</strong>${T(", whatever this device's clock says.")}</p>
+      <p class="muted">${T("Customer booking window: every day, 9:00 AM–6:00 PM IST. Publish slots within this window.")}</p></div>
     <div class="wrap sch">
       <section class="card sch-avail" aria-labelledby="av-h"><h2 id="av-h">${T("Availability switches")}</h2><p class="muted">Reasons are <strong>public</strong>: customers see them on the booking form. Do not write private notes.</p>
         ${owner ? `<h3 class="sub-h">${T("Services")}</h3>${cats.length ? cats.map((c) => availRow("svc", c.id, c.name, sa(c.id))).join("") : `<p class="muted">No services yet.</p>`}` : ""}

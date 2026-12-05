@@ -8,6 +8,7 @@ import uuid
 import unittest
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from unittest.mock import patch
@@ -24,6 +25,7 @@ class SchedulingTests(unittest.TestCase):
     drop_schema = staticmethod(fixtures.OwnerProviderTests.drop_schema)
     post = fixtures.OwnerProviderTests.post
     add_booking = fixtures.OwnerProviderTests.add_booking
+    IST = ZoneInfo("Asia/Kolkata")
 
     def account(self):
         name = uuid.uuid4().hex[:10]
@@ -39,8 +41,10 @@ class SchedulingTests(unittest.TestCase):
             session.update(uid=uid, version=1, csrf="test-csrf")
         return client
 
-    def slot(self, pid=None, capacity=1, offset=2):
-        start = (datetime.now(timezone.utc) + timedelta(days=offset)).replace(minute=0, second=0, microsecond=0)
+    def slot(self, pid=None, capacity=1, offset=2, hour=10):
+        start = (datetime.now(self.IST) + timedelta(days=offset)).replace(
+            hour=hour, minute=0, second=0, microsecond=0
+        )
         payload = dict(category_id=1, provider_id=pid, capacity=capacity,
                        start_at=iso(start), end_at=iso(start + timedelta(hours=1)))
         response = self.client.post("/sajilo-api/scheduling/slots", json=payload, headers=self.headers)
@@ -57,11 +61,11 @@ class SchedulingTests(unittest.TestCase):
     def test_ist_dates_horizon_permissions_and_no_invented_capacity(self):
         uid, customer = self.account()
         sid, slot = self.slot()
-        # End of the UTC day is the following IST date.
+        # Customer availability is keyed to the Asia/Kolkata calendar date.
         with database.connect() as db:
-            start = (datetime.now(timezone.utc) + timedelta(days=3)).replace(hour=23, minute=0, second=0, microsecond=0)
+            start = (datetime.now(self.IST) + timedelta(days=3)).replace(hour=9, minute=30, second=0, microsecond=0)
             db.execute("UPDATE working_slots SET start_at=?,end_at=? WHERE id=?", (start, start + timedelta(hours=1), sid))
-        day = (start + timedelta(hours=5, minutes=30)).date().isoformat()
+        day = start.date().isoformat()
         response = customer.get(f"/sajilo-api/scheduling/slots?category_id=1&date={day}")
         self.assertEqual(response.status_code, 200, response.json)
         self.assertEqual(response.json["timezone"], "Asia/Kolkata")
@@ -72,6 +76,46 @@ class SchedulingTests(unittest.TestCase):
         self.assertEqual(customer.post("/sajilo-api/scheduling/slots", json=slot, headers=self.headers).status_code, 403)
         self.assertEqual(self.app.test_client().get("/sajilo-api/scheduling/manage").status_code, 401)
         self.assertEqual(self.client.post("/sajilo-api/scheduling/slots", json={**slot, "start_at": "2028-01-01T10:00:00"}, headers=self.headers).status_code, 400)
+
+    def test_customer_booking_window_is_daily_9_to_6_ist(self):
+        _, customer = self.account()
+        for hour, offset, visible, bookable in (
+            (8, 2, False, False),
+            (9, 3, True, True),
+            (17, 4, True, True),
+            (18, 5, False, False),
+        ):
+            sid, slot = self.slot(hour=hour, offset=offset)
+            day = datetime.fromisoformat(slot["start_at"].replace("Z", "+00:00")).astimezone(self.IST).date().isoformat()
+            listed = customer.get(f"/sajilo-api/scheduling/slots?category_id=1&date={day}")
+            self.assertEqual(listed.status_code, 200, listed.json)
+            self.assertEqual(any(item["id"] == sid for item in listed.json["slots"]), visible)
+            result = self.book(customer, sid, slot)
+            self.assertEqual(result.status_code == 201, bookable, result.json)
+            if not bookable:
+                self.assertIn("9:00 AM to 6:00 PM IST", result.json["error"])
+
+    def test_customer_rescheduling_only_lists_and_accepts_slots_inside_window(self):
+        _, customer = self.account()
+        current_id, current = self.slot(hour=10, offset=2)
+        booking = self.book(customer, current_id, current).json
+        early_id, _ = self.slot(hour=8, offset=2)
+        open_id, _ = self.slot(hour=9, offset=2)
+        day = datetime.fromisoformat(current["start_at"].replace("Z", "+00:00")).astimezone(self.IST).date().isoformat()
+        listed = customer.get(
+            f"/sajilo-api/customer/bookings/{booking['id']}/reschedule-slots?date={day}"
+        )
+        self.assertEqual(listed.status_code, 200, listed.json)
+        ids = {item["id"] for item in listed.json["slots"]}
+        self.assertIn(current_id, ids)
+        self.assertIn(open_id, ids)
+        self.assertNotIn(early_id, ids)
+        moved = customer.post(
+            f"/sajilo-api/customer/bookings/{booking['id']}/reschedule",
+            json={"slot_id": early_id}, headers=self.headers,
+        )
+        self.assertEqual(moved.status_code, 409, moved.json)
+        self.assertIn("9:00 AM to 6:00 PM IST", moved.json["error"])
 
     def test_simultaneous_reservations_cannot_oversell_and_cancel_releases(self):
         sid, slot = self.slot()
