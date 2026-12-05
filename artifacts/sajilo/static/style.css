@@ -103,6 +103,10 @@ input:focus,select:focus,textarea:focus{border-color:var(--red);outline:none;box
 .security-badge svg{width:16px;height:16px;flex:0 0 auto;color:#9fe3b5}
 .foot{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
 .foot p{margin:4px 0 0}.foot-links{display:flex;gap:18px;flex-wrap:wrap}.foot-links a{color:var(--gold)}
+.instagram-footer-link{display:inline-flex;align-items:center;gap:7px;color:var(--gold);font-weight:700;text-decoration:none}
+.instagram-footer-link svg{width:19px;height:19px;flex:0 0 auto}
+.instagram-footer-link:hover{color:#fff}
+.instagram-footer-link:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:4px}
 dialog{border:3px solid var(--ink);border-radius:16px;background:var(--card);padding:24px;max-width:420px;box-shadow:8px 8px 0 var(--ink)}
 dialog::backdrop{background:#2b1a1d99}
 .reveal{animation:up .5s both}@keyframes up{from{opacity:0;transform:translateY(14px)}}
