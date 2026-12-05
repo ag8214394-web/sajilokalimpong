@@ -24,6 +24,9 @@ jobs require cancellation/reassignment first.
 - The booking page defaults its date chooser to today and displays real published times
   for the selected date. It does not offer availability-alert signup; existing alerts remain
   visible and manageable at `/alerts`.
+- Customer-visible booking and rescheduling slots must fit within 09:00–18:00 IST every
+  day for every service. Only published provider/owner slots inside that window are bookable;
+  do not create automatic capacity.
 - Booking, capacity edits, cancellation/reopening and assignment share the PostgreSQL
   advisory transaction lock. Pending/Approved/Accepted consume capacity; Completed stays
   used; Cancelled releases capacity. Assignment also rejects provider interval conflicts,

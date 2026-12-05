@@ -5,7 +5,7 @@ pause a slot and publish a replacement rather than moving a customer's reservati
 """
 import time
 import uuid
-from datetime import datetime, timedelta, timezone, date
+from datetime import datetime, timedelta, timezone, date, time as clock_time
 from zoneinfo import ZoneInfo
 from flask import Blueprint, g, jsonify, request
 from .database import booking_record, get_db
@@ -42,6 +42,16 @@ def instant(value):
         return result.astimezone(timezone.utc)
     except (AttributeError, ValueError, TypeError):
         raise APIError("Enter a valid date and time with timezone.")
+
+
+def within_customer_hours(start, end):
+    """Only expose full, provider-published slots inside the daily IST service window."""
+    local_start, local_end = start.astimezone(IST), end.astimezone(IST)
+    return (
+        local_start.date() == local_end.date()
+        and local_start.time() >= clock_time(9, 0)
+        and local_end.time() <= clock_time(18, 0)
+    )
 
 
 def interval(data, busy=False):
@@ -149,6 +159,9 @@ def first_available(db, category_id, provider_id=None):
             CROSS JOIN LATERAL (SELECT COALESCE(x.provider_id,?::integer) AS id) target
             WHERE x.enabled AND x.service_available AND x.provider_available AND x.reserved<x.capacity
             AND x.busy_reason IS NULL AND NOT x.booking_busy
+             AND (x.start_at AT TIME ZONE 'Asia/Kolkata')::date=(x.end_at AT TIME ZONE 'Asia/Kolkata')::date
+             AND (x.start_at AT TIME ZONE 'Asia/Kolkata')::time>=TIME '09:00'
+             AND (x.end_at AT TIME ZONE 'Asia/Kolkata')::time<=TIME '18:00'
             AND (?::integer IS NULL OR x.provider_id IS NULL OR x.provider_id=?)
             AND (target.id IS NULL OR EXISTS(SELECT 1 FROM users u WHERE u.id=target.id AND u.status='approved'))
             AND NOT EXISTS(SELECT 1 FROM provider_availability pa WHERE pa.provider_id=target.id AND NOT pa.available)
@@ -184,7 +197,8 @@ def refresh_alerts(db, category_id=None, notify=True):
             db.execute("UPDATE availability_subscriptions SET last_available=? WHERE id=?", (available, sub["id"]))
 
 
-def reserve(db, category_id, provider_id, scheduled, slot_id, exclude_booking=None):
+def reserve(db, category_id, provider_id, scheduled, slot_id, exclude_booking=None,
+            enforce_customer_hours=True):
     """Validate while holding the existing global booking lock; insertion follows in same transaction."""
     problem = service_problem(db, category_id)
     if problem:
@@ -195,6 +209,8 @@ def reserve(db, category_id, provider_id, scheduled, slot_id, exclude_booking=No
             raise APIError("Select a published available time slot. Refresh the booking form.", 409)
         # Compatibility for old clients until the owner first publishes this service's schedule.
         end = scheduled + timedelta(hours=1)
+        if enforce_customer_hours and not within_customer_hours(scheduled, end):
+            raise APIError("Customer booking times are available from 9:00 AM to 6:00 PM IST.", 409)
         problem = provider_problem(db, provider_id, scheduled, end, exclude_booking)
         if problem:
             raise APIError(problem, 409)
@@ -206,6 +222,8 @@ def reserve(db, category_id, provider_id, scheduled, slot_id, exclude_booking=No
         raise APIError("This slot belongs to a different provider.", 409)
     if row["start_at"] != scheduled:
         raise APIError("The selected slot time does not match. Refresh availability.", 409)
+    if enforce_customer_hours and not within_customer_hours(row["start_at"], row["end_at"]):
+        raise APIError("Customer booking times are available from 9:00 AM to 6:00 PM IST.", 409)
     data = slot_data(db, row, provider_id, exclude_booking)
     if not data["available"]:
         raise APIError(data["reason"], 409)
@@ -244,7 +262,9 @@ def reschedule_slots(booking_id):
     except ValueError:
         raise APIError("Choose a date within the next year in Asia/Kolkata.")
     start = datetime.combine(day, datetime.min.time(), IST)
-    rows = scope_slots(db, booking["category_id"], booking["provider_id"], start, start + timedelta(days=1))
+    rows = [row for row in scope_slots(
+        db, booking["category_id"], booking["provider_id"], start, start + timedelta(days=1)
+    ) if within_customer_hours(row["start_at"], row["end_at"])]
     slots = [slot_data(db, r, booking["provider_id"], booking_id) for r in rows]
     return jsonify(timezone="Asia/Kolkata", date=day.isoformat(), slots=slots,
                    available=any(s["available"] and s["id"] != booking["slot_id"] for s in slots),
@@ -326,7 +346,8 @@ def validate_assignment(db, booking, provider_id, status):
         if start <= datetime.now(timezone.utc):
             raise APIError("Past reservations cannot be reopened. Make a new booking.", 409)
         # Reopening must reserve capacity again, not revive a now-full reservation.
-        reserve(db, booking["category_id"], provider_id, start, booking["slot_id"])
+        reserve(db, booking["category_id"], provider_id, start, booking["slot_id"],
+                enforce_customer_hours=False)
     if provider_id:
         problem = provider_problem(db, provider_id, start, end, booking["id"])
         if problem:
@@ -352,7 +373,8 @@ def list_slots():
     except ValueError:
         raise APIError("Choose a date within the next year in Asia/Kolkata.")
     start = datetime.combine(day, datetime.min.time(), IST)
-    rows = scope_slots(db, cid, pid, start, start + timedelta(days=1))
+    rows = [row for row in scope_slots(db, cid, pid, start, start + timedelta(days=1))
+            if within_customer_hours(row["start_at"], row["end_at"])]
     slots = [slot_data(db, r, pid) for r in rows]
     first = first_available(db, cid, pid) if not any(s["available"] for s in slots) else None
     return jsonify(timezone="Asia/Kolkata", date=day.isoformat(), slots=slots,
