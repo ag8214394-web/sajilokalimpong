@@ -6,19 +6,20 @@ if [[ -z "${SAJILO_ANDROID_KEYSTORE_PASSWORD:-}" ]]; then
   exit 1
 fi
 key_dir="../../.local/signing"
-mkdir -p "$key_dir"
-chmod 700 "$key_dir"
 if [[ ! -f "$key_dir/sajilo-upload.jks" ]]; then
-  keytool -genkeypair -keystore "$key_dir/sajilo-upload.jks" \
-    -storetype PKCS12 -alias sajilo-upload -keyalg RSA -keysize 3072 \
-    -validity 10000 -dname "CN=Sajilo Upload Key, O=Sajilo, C=IN" \
-    -storepass:env SAJILO_ANDROID_KEYSTORE_PASSWORD \
-    -keypass:env SAJILO_ANDROID_KEYSTORE_PASSWORD
-  chmod 600 "$key_dir/sajilo-upload.jks"
+  echo "Existing Sajilo upload key is missing; refusing to generate a replacement key." >&2
+  exit 1
 fi
 gradle_bin="${SAJILO_GRADLE_BIN:-gradle}"
 "$gradle_bin" --no-daemon :app:bundleRelease
-mkdir -p ../../deliverables/sajilo-android
-cp app/build/outputs/bundle/release/app-release.aab ../../deliverables/sajilo-android/Sajilo-1.2.2.aab
-jarsigner -verify ../../deliverables/sajilo-android/Sajilo-1.2.2.aab
-echo "Signed AAB created in deliverables/sajilo-android."
+version_name="$(sed -n "s/.*versionName '\\([^']*\\)'.*/\\1/p" app/build.gradle)"
+if [[ -z "$version_name" ]]; then
+  echo "Could not read Android versionName from app/build.gradle." >&2
+  exit 1
+fi
+output_dir="../../generated-artifacts/sajilo-android"
+output_file="$output_dir/Sajilo-${version_name}.aab"
+mkdir -p "$output_dir"
+cp app/build/outputs/bundle/release/app-release.aab "$output_file"
+jarsigner -verify "$output_file"
+echo "Signed AAB created at $output_file."
