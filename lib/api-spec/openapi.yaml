@@ -194,23 +194,6 @@ paths:
             schema: {$ref: "#/components/schemas/BookingManagement"}
       responses:
         "200": {description: Updated}
-  /owner/bookings/{id}/quote:
-    post:
-      operationId: approveBookingQuote
-      parameters:
-        - {name: id, in: path, required: true, schema: {type: integer}}
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: "#/components/schemas/BookingQuoteInput"}
-      responses:
-        "201":
-          description: Final quote approved and hosted Razorpay payment link created
-          content:
-            application/json:
-              schema: {$ref: "#/components/schemas/Booking"}
-        "409": {description: Booking is not awaiting a quote or provider is not eligible}
   /owner/categories:
     post:
       operationId: createCategory
@@ -352,10 +335,7 @@ components:
         latitude: {type: number}
         longitude: {type: number}
         notes: {type: string}
-        status: {type: string, enum: ["Pending Quote", Pending, Approved, Accepted, Completed, Cancelled]}
-        price: {type: [number, "null"]}
-        payment_link_url: {type: [string, "null"]}
-        payment_link_status: {type: [string, "null"]}
+        status: {type: string, enum: [Pending, Approved, Accepted, Completed, Cancelled]}
         provider_id: {type: [integer, "null"]}
         provider_name: {type: [string, "null"]}
         created_at: {type: string}
@@ -380,14 +360,8 @@ components:
     BookingManagement:
       type: object
       properties:
-        status: {type: string, enum: ["Pending Quote", Pending, Approved, Completed, Cancelled]}
+        status: {type: string, enum: [Pending, Approved, Completed, Cancelled]}
         provider_id: {type: [integer, "null"]}
-    BookingQuoteInput:
-      type: object
-      required: [price, provider_id]
-      properties:
-        price: {type: number, minimum: 1, maximum: 1000000}
-        provider_id: {type: integer}
     ProviderStatus:
       type: object
       required: [status]

@@ -317,92 +317,6 @@ def _mark_captured(payment_ref, payment):
     return {"status": "paid", "message": "Payment confirmed."}
 
 
-def _mark_payment_link_paid(payment_link, payment=None):
-    """Record a signed, full-amount hosted-link payment or flag it for manual review."""
-    link_id = payment_link.get("id")
-    amount = payment_link.get("amount")
-    amount_paid = payment_link.get("amount_paid")
-    currency = payment_link.get("currency")
-    payment_id = payment.get("id") if isinstance(payment, dict) else None
-    if (not isinstance(link_id, str) or not link_id.startswith("plink_")
-            or isinstance(amount, bool) or not isinstance(amount, int)
-            or isinstance(amount_paid, bool) or not isinstance(amount_paid, int)
-            or currency != "INR" or payment_link.get("status") != "paid"):
-        raise APIError("Razorpay payment-link details were incomplete.", 400)
-    if payment_id is not None and (not isinstance(payment_id, str)
-                                   or not re.fullmatch(r"pay_[A-Za-z0-9]+", payment_id)):
-        raise APIError("Razorpay payment details were invalid.", 400)
-    if payment is not None:
-        payment_amount = payment.get("amount")
-        if (payment.get("status") != "captured" or isinstance(payment_amount, bool)
-                or not isinstance(payment_amount, int)):
-            raise APIError("Razorpay payment was not captured.", 400)
-
-    db = get_db()
-    now = int(time.time())
-    paid_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    conflict = None
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        link = db.execute(
-            "SELECT * FROM booking_payment_links WHERE razorpay_payment_link_id=? FOR UPDATE",
-            (link_id,),
-        ).fetchone()
-        if not link:
-            return {"status": "ignored", "message": "Payment link was not created by Sajilo."}
-        if link["status"] in ("paid", "paid_conflict"):
-            if payment_id is None or link["razorpay_payment_id"] in (None, payment_id):
-                return {"status": link["status"], "message": "Payment already recorded."}
-            conflict = "A different payment was already recorded for this link."
-        elif amount != link["amount_paise"] or amount_paid != link["amount_paise"]:
-            conflict = "The Razorpay payment-link amount did not match Sajilo's approved quote."
-        elif payment is not None and (payment.get("currency") != "INR"
-                                      or payment.get("amount") != link["amount_paise"]):
-            conflict = "The captured Razorpay payment amount did not match the approved quote."
-        elif link["status"] != "created":
-            conflict = "A payment arrived for a link Sajilo had cancelled or marked expired."
-
-        booking = db.execute(
-            "SELECT * FROM bookings WHERE id=? FOR UPDATE", (link["booking_id"],)
-        ).fetchone()
-        if not booking:
-            conflict = conflict or "The booking no longer exists."
-        elif booking["status"] not in ("Approved", "Accepted", "Completed"):
-            conflict = conflict or "The booking was cancelled or changed before payment confirmation."
-        elif booking["price"] is None or _amount_paise(booking["price"]) != link["amount_paise"]:
-            conflict = conflict or "The booking price changed after the payment link was issued."
-        elif booking["payment_status"] != "Unpaid":
-            conflict = conflict or "The booking was marked paid separately before this link settled."
-
-        state = "paid_conflict" if conflict else "paid"
-        if payment_id:
-            prior = db.execute(
-                "SELECT id FROM booking_payment_links WHERE razorpay_payment_id=? AND id<>?",
-                (payment_id, link["id"]),
-            ).fetchone()
-            if prior:
-                conflict = "This Razorpay payment ID was already used for another booking."
-                state = "paid_conflict"
-                payment_id = None
-        db.execute("""
-            UPDATE booking_payment_links
-            SET status=?,razorpay_payment_id=?,paid_at=?
-            WHERE id=?
-        """, (state, payment_id, now, link["id"]))
-        if not conflict and booking:
-            db.execute("""
-                UPDATE bookings SET payment_status='Paid',payment_method='Razorpay',
-                    paid_at=?,cash_paid_paise=?,credit_paid_paise=0
-                WHERE id=? AND payment_status='Unpaid'
-            """, (paid_at, link["amount_paise"], booking["id"]))
-            from .referrals import process_event
-            process_event(db, booking["id"])
-    if conflict:
-        LOGGER.warning("Razorpay payment link %s needs owner review: %s", link_id, conflict)
-        return {"status": "paid_conflict", "message": "Payment was captured but needs Sajilo owner review."}
-    return {"status": "paid", "message": "Payment confirmed."}
-
-
 @payments.post("/verify")
 @require_role("customer", "provider")
 def verify_payment():
@@ -471,27 +385,6 @@ def razorpay_webhook():
             raise APIError("Refund event was incomplete.")
         with get_db() as db:
             processed_refund(db, refund)
-        return jsonify(received=True)
-    if kind == "payment_link.paid":
-        link_payload = payload.get("payment_link") if isinstance(payload, dict) else None
-        link = link_payload.get("entity") if isinstance(link_payload, dict) else None
-        payment_payload = payload.get("payment") if isinstance(payload, dict) else None
-        payment = payment_payload.get("entity") if isinstance(payment_payload, dict) else None
-        if not isinstance(link, dict):
-            raise APIError("Payment-link event was incomplete.", 400)
-        return jsonify(received=True, result=_mark_payment_link_paid(
-            link, payment if isinstance(payment, dict) else None
-        ))
-    if kind in ("payment_link.cancelled", "payment_link.expired"):
-        link_payload = payload.get("payment_link") if isinstance(payload, dict) else None
-        link = link_payload.get("entity") if isinstance(link_payload, dict) else None
-        if isinstance(link, dict) and isinstance(link.get("id"), str):
-            state = "cancelled" if kind == "payment_link.cancelled" else "expired"
-            with get_db() as db:
-                db.execute("""
-                    UPDATE booking_payment_links SET status=?
-                    WHERE razorpay_payment_link_id=? AND status='created'
-                """, (state, link["id"]))
         return jsonify(received=True)
     payment_payload = payload.get("payment") if isinstance(payload, dict) else None
     entity = payment_payload.get("entity") if isinstance(payment_payload, dict) else None
