@@ -1,12 +1,153 @@
 """Atomic reviewed booking quotes and cash/credit checkout reservations."""
 import secrets
 import time
+import logging
+from urllib.parse import quote as urlquote, urlparse
 from datetime import datetime, timezone
 from flask import g
 from .database import get_db
 from .security import APIError
 from .referrals import current, terms, paise, active_customer, process_event
 from . import credits
+
+LOGGER = logging.getLogger(__name__)
+
+
+def create_quote_payment_link(booking_id, provider_id, amount_paise):
+    """Approve a pending quote only after its hosted Razorpay link is safely created."""
+    from .payments import _gateway_request
+
+    db = get_db()
+    link_ref = secrets.token_hex(12)
+    now = int(time.time())
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        booking = db.execute("SELECT * FROM bookings WHERE id=? FOR UPDATE", (booking_id,)).fetchone()
+        if not booking:
+            raise APIError("Booking not found.", 404)
+        if booking["status"] != "Pending Quote" or booking["payment_status"] == "Paid":
+            raise APIError("Only an unpaid request awaiting a quote can be approved this way.", 409)
+        provider = db.execute("""
+            SELECT u.id FROM users u JOIN provider_profiles p ON p.user_id=u.id
+            WHERE u.id=? AND u.role='provider' AND u.status='approved' AND p.category_id=?
+        """, (provider_id, booking["category_id"])).fetchone()
+        if not provider:
+            raise APIError("Assign an approved provider for this service before approving the quote.", 409)
+        from .scheduling import validate_assignment
+        validate_assignment(db, booking, provider_id, "Approved")
+        open_order = db.execute("""
+            SELECT id FROM payment_orders WHERE booking_id=? AND status IN ('creating','created')
+            FOR UPDATE
+        """, (booking_id,)).fetchone()
+        if open_order:
+            raise APIError("An earlier Razorpay checkout is still open. Resolve it before issuing a quote link.", 409)
+        prior_link = db.execute("""
+            SELECT id,status FROM booking_payment_links
+            WHERE booking_id=? AND status IN ('creating','created','paid','paid_conflict')
+            ORDER BY created_at DESC LIMIT 1
+        """, (booking_id,)).fetchone()
+        if prior_link:
+            raise APIError("A quote payment link already exists for this booking.", 409)
+        db.execute("""
+            INSERT INTO booking_payment_links(id,booking_id,amount_paise,status,created_at)
+            VALUES (?,?,?,'creating',?)
+        """, (link_ref, booking_id, amount_paise, now))
+        category = db.execute("SELECT name FROM categories WHERE id=?", (booking["category_id"],)).fetchone()
+
+    payment_link_id = None
+    try:
+        remote = _gateway_request("POST", "payment_links", {
+            "amount": amount_paise,
+            "currency": "INR",
+            "accept_partial": False,
+            "reference_id": link_ref,
+            "description": f"Sajilo booking SJL-{booking_id:05d} - {category['name']}",
+            "notify": {"sms": False, "email": False},
+            "reminder_enable": False,
+            "notes": {
+                "sajilo_payment_link_ref": link_ref,
+                "sajilo_booking_id": str(booking_id),
+            },
+        })
+        payment_link_id = remote.get("id")
+        short_url = remote.get("short_url")
+        parsed_url = urlparse(short_url) if isinstance(short_url, str) else None
+        if (not isinstance(payment_link_id, str) or not payment_link_id.startswith("plink_")
+                or isinstance(remote.get("amount"), bool) or remote.get("amount") != amount_paise
+                or remote.get("currency") != "INR"
+                or remote.get("status") not in ("created", "issued")
+                or (remote.get("reference_id") and remote.get("reference_id") != link_ref)
+                or not parsed_url or parsed_url.scheme != "https" or parsed_url.hostname != "rzp.io"):
+            raise APIError("Razorpay returned a payment link that did not match the approved quote.", 502)
+    except Exception:
+        if isinstance(payment_link_id, str) and payment_link_id.startswith("plink_"):
+            try:
+                _gateway_request("POST", f"payment_links/{urlquote(payment_link_id, safe='')}/cancel")
+            except Exception:
+                LOGGER.warning("Could not cancel a Razorpay payment link with an invalid response.")
+        with db:
+            db.execute(
+                "UPDATE booking_payment_links SET status='failed' WHERE id=? AND status='creating'",
+                (link_ref,),
+            )
+        raise
+
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            link = db.execute(
+                "SELECT * FROM booking_payment_links WHERE id=? FOR UPDATE", (link_ref,)
+            ).fetchone()
+            booking = db.execute(
+                "SELECT * FROM bookings WHERE id=? FOR UPDATE", (booking_id,)
+            ).fetchone()
+            if (not link or link["status"] != "creating" or not booking
+                    or booking["status"] != "Pending Quote" or booking["payment_status"] == "Paid"):
+                raise APIError("The booking changed while the payment link was being prepared.", 409)
+            db.execute("""
+                UPDATE booking_payment_links
+                SET razorpay_payment_link_id=?,short_url=?,status='created'
+                WHERE id=? AND status='creating'
+            """, (payment_link_id, short_url, link_ref))
+            db.execute("""
+                UPDATE bookings SET provider_id=?,
+                    provider_name_snapshot=(SELECT name FROM users WHERE id=?),
+                    price=?,status='Approved' WHERE id=?
+            """, (provider_id, provider_id, amount_paise / 100, booking_id))
+    except Exception:
+        try:
+            _gateway_request("POST", f"payment_links/{urlquote(payment_link_id, safe='')}/cancel")
+        except Exception:
+            LOGGER.warning("Could not cancel an unrecorded Razorpay payment link.")
+        with db:
+            db.execute(
+                "UPDATE booking_payment_links SET status='failed' WHERE id=? AND status='creating'",
+                (link_ref,),
+            )
+        raise
+
+    return {"id": link_ref, "razorpay_payment_link_id": payment_link_id, "short_url": short_url}
+
+
+def cancel_booking_payment_links(booking_id):
+    """Best-effort revoke of unpaid links; signed paid webhooks still trigger conflict review."""
+    from .payments import _gateway_request
+
+    db = get_db()
+    with db:
+        rows = db.execute("""
+            UPDATE booking_payment_links SET status='cancelled'
+            WHERE booking_id=? AND status='created'
+            RETURNING razorpay_payment_link_id
+        """, (booking_id,)).fetchall()
+    for row in rows:
+        link_id = row["razorpay_payment_link_id"]
+        if not link_id:
+            continue
+        try:
+            _gateway_request("POST", f"payment_links/{urlquote(link_id, safe='')}/cancel")
+        except Exception:
+            LOGGER.warning("Could not revoke a cancelled Sajilo payment link.")
 
 
 def booking_for_payment(db, bid):
@@ -18,6 +159,12 @@ def booking_for_payment(db, bid):
         raise APIError("Only an approved, unpaid booking can take payment.", 409)
     if row["price"] is None:
         raise APIError("Sajilo must set the final booking price before payment.", 409)
+    if db.execute("""
+        SELECT 1 FROM booking_payment_links
+        WHERE booking_id=? AND status IN ('creating','created')
+        LIMIT 1
+    """, (bid,)).fetchone():
+        raise APIError("Use the secure Razorpay quote link shared by Sajilo for this booking.", 409)
     gross = paise(row["price"])
     if gross < 100:
         raise APIError("This booking has a ₹0 price or is below ₹1, so no online payment is due. Contact Sajilo if the amount is incorrect.", 409)

@@ -81,7 +81,7 @@ class ReschedulingIdentityTests(unittest.TestCase):
                                     json={"slot_id": second_id}, headers=self.headers)
         self.assertEqual(changed.status_code, 200, changed.json)
         self.assertEqual(changed.json["slot_id"], second_id)
-        self.assertEqual(changed.json["status"], "Pending")
+        self.assertEqual(changed.json["status"], "Pending Quote")
         self.assertEqual(changed.json["price"], 725)
         self.assertEqual(changed.json["payment_method"], "Cash")
         self.assertEqual(changed.json["payment_status"], "Unpaid")
@@ -107,6 +107,9 @@ class ReschedulingIdentityTests(unittest.TestCase):
         occupied = self.book(other, second_id, second_slot)
         self.assertEqual(occupied.status_code, 201, occupied.json)
         booking_id = created.json["id"]
+        # Keep this test on the legacy review state; newly created requests now use Pending Quote.
+        with database.connect() as db:
+            db.execute("UPDATE bookings SET status='Pending' WHERE id=?", (booking_id,))
         self.assertEqual(self.client.patch(f"/sajilo-api/owner/bookings/{booking_id}",
                                            json={"status": "Approved", "provider_id": provider["id"]},
                                            headers=self.headers).status_code, 200)

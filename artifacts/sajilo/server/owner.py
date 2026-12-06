@@ -41,7 +41,8 @@ def summary():
     providers = {row["status"]: row["count"] for row in
                  db.execute("SELECT status,COUNT(*) AS count FROM users WHERE role='provider' GROUP BY status")}
     return jsonify(
-        total_bookings=sum(counts.values()), pending_bookings=counts.get("Pending", 0),
+        total_bookings=sum(counts.values()),
+        pending_bookings=counts.get("Pending Quote", 0) + counts.get("Pending", 0),
         completed_bookings=counts.get("Completed", 0), pending_providers=providers.get("pending", 0),
         approved_providers=providers.get("approved", 0),
         commission_earned=db.execute("""SELECT COALESCE(SUM(COALESCE(b.price,c.base_price)*b.commission_percent/100),0)
@@ -116,7 +117,7 @@ def delete_customer(customer_id):
 
         active = db.execute("""
             SELECT 1 FROM bookings
-            WHERE customer_id=? AND status IN ('Pending','Approved','Accepted')
+            WHERE customer_id=? AND status IN ('Pending Quote','Pending','Approved','Accepted')
             LIMIT 1
         """, (customer_id,)).fetchone()
         if active:
@@ -178,7 +179,8 @@ def delete_customer(customer_id):
 @owner.get("/payments")
 @require_role("admin")
 def online_payments():
-    rows = get_db().execute("""
+    db = get_db()
+    rows = db.execute("""
         SELECT p.id,p.kind,p.membership_plan,p.amount_paise,p.gross_paise,p.credit_paise,p.currency,p.razorpay_order_id,
                p.razorpay_payment_id,p.status,p.created_at,p.paid_at,
                COALESCE(u.name,'Deleted account') AS payer_name,
@@ -187,7 +189,22 @@ def online_payments():
         FROM payment_orders p LEFT JOIN users u ON u.id=p.user_id
         ORDER BY p.created_at DESC LIMIT 100
     """).fetchall()
-    return jsonify([dict(row) for row in rows])
+    transactions = [dict(row, checkout_type="order") for row in rows]
+    links = db.execute("""
+        SELECT l.id,'booking' AS kind,NULL::text AS membership_plan,
+               l.amount_paise AS amount_paise,l.amount_paise AS gross_paise,
+               0::bigint AS credit_paise,l.currency,
+               l.razorpay_payment_link_id AS razorpay_order_id,
+               l.razorpay_payment_id,l.status,l.created_at,l.paid_at,
+               COALESCE(u.name,'Deleted account') AS payer_name,
+               'SJL-'||LPAD(b.id::text,5,'0') AS booking_reference
+        FROM booking_payment_links l JOIN bookings b ON b.id=l.booking_id
+        LEFT JOIN users u ON u.id=b.customer_id
+        ORDER BY l.created_at DESC LIMIT 100
+    """).fetchall()
+    transactions.extend(dict(row, checkout_type="payment_link") for row in links)
+    transactions.sort(key=lambda row: int(row["created_at"] or 0), reverse=True)
+    return jsonify(transactions[:100])
 
 
 @owner.get("/providers")
@@ -329,6 +346,24 @@ def create_provider():
     return jsonify(provider_record(uid, private=True)), 201
 
 
+@owner.post("/bookings/<int:booking_id>/quote")
+@require_role("admin")
+def approve_booking_quote(booking_id):
+    data = body()
+    if set(data) != {"price", "provider_id"}:
+        raise APIError("Enter the final price and assign an approved provider.")
+    provider_id = integer(data, "provider_id")
+    price = number(data, "price", 1, 1_000_000)
+    from .payments import _amount_paise
+    from .booking_payments import create_quote_payment_link
+    link = create_quote_payment_link(booking_id, provider_id, _amount_paise(price))
+    whatsapp_queued = notify_customer(
+        booking_id, "", payment_link_url=link["short_url"]
+    )
+    booking = booking_record(booking_id, keep_code=True)
+    return jsonify({**booking, "whatsapp_queued": whatsapp_queued}), 201
+
+
 @owner.patch("/bookings/<int:booking_id>")
 @require_role("admin")
 def update_booking(booking_id):
@@ -344,9 +379,10 @@ def update_booking(booking_id):
         if row["status"] == "Completed":
             raise APIError("Completed bookings cannot be changed.", 409)
         status = data.get("status", row["status"])
-        if status not in ("Pending", "Approved", "Accepted", "Completed", "Cancelled"):
+        if status not in ("Pending Quote", "Pending", "Approved", "Accepted", "Completed", "Cancelled"):
             raise APIError("Invalid booking status.")
         transitions = {
+            "Pending Quote": {"Pending Quote", "Cancelled"},
             "Pending": {"Pending", "Approved", "Cancelled"},
             "Approved": {"Pending", "Approved", "Completed", "Cancelled"},
             "Accepted": {"Pending", "Approved", "Accepted", "Completed", "Cancelled"},
@@ -354,6 +390,14 @@ def update_booking(booking_id):
         }
         if status not in transitions[row["status"]]:
             raise APIError("This booking status transition is not allowed.", 409)
+        if row["status"] == "Pending Quote" and (
+                status != "Cancelled" and any(key in data for key in ("provider_id", "price"))):
+            raise APIError("Use Approve quote & send payment link to set the final price and provider.", 409)
+        link_in_progress = db.execute("""
+            SELECT 1 FROM booking_payment_links WHERE booking_id=? AND status='creating' LIMIT 1
+        """, (booking_id,)).fetchone()
+        if status == "Cancelled" and link_in_progress:
+            raise APIError("A quote payment link is being prepared. Wait a moment and try again.", 409)
         if row["status"] == "Cancelled" and status != "Cancelled" and row["credit_restored_paise"]:
             raise APIError("Credits were returned for this booking. Create a new request instead of reopening it.", 409)
         provider_id = row["provider_id"]
@@ -375,9 +419,20 @@ def update_booking(booking_id):
         price = row["price"]
         if "price" in data:
             price = None if data["price"] is None else number(data, "price", 0, 1000000)
+            active_link = db.execute("""
+                SELECT 1 FROM booking_payment_links
+                WHERE booking_id=? AND status='created' LIMIT 1
+            """, (booking_id,)).fetchone()
+            if active_link and price != row["price"]:
+                raise APIError("This booking has an active payment link; cancel it before changing the price.", 409)
             if price != row["price"] and (row["payment_status"] == "Paid" or db.execute(
                     "SELECT 1 FROM credit_redemptions WHERE booking_id=? AND status IN ('reserved','spent')", (booking_id,)).fetchone()):
                 raise APIError("A paid or credit-reserved booking price cannot be changed.", 409)
+        if provider_id != row["provider_id"] and db.execute("""
+                SELECT 1 FROM booking_payment_links
+                WHERE booking_id=? AND status='created' LIMIT 1
+        """, (booking_id,)).fetchone():
+            raise APIError("This booking has an active payment link; cancel it before changing the provider.", 409)
         db.execute("""UPDATE bookings
                       SET provider_id=?,
                           provider_name_snapshot=COALESCE(
@@ -393,9 +448,13 @@ def update_booking(booking_id):
             credits.restore_booking(db, booking_id)
         process_event(db, booking_id)
         refresh_alerts(db, row["category_id"])
+    if status == "Cancelled":
+        from .booking_payments import cancel_booking_payment_links
+        cancel_booking_payment_links(booking_id)
     if status != row["status"]:
         notify_customer(booking_id, {"Approved": "approved. A provider is assigned to your job.", "Completed": "the work is marked complete. Please rate it in the app.",
-                                     "Cancelled": "this booking was cancelled by Sajilo.", "Pending": "is back in review."}.get(status, f"status is now {status}."))
+                                     "Cancelled": "this booking was cancelled by Sajilo.", "Pending": "is back in review.",
+                                     "Pending Quote": "is waiting for Sajilo to review and prepare the final quote."}.get(status, f"status is now {status}."))
     return jsonify(booking_record(booking_id, keep_code=True))
 
 
@@ -450,6 +509,13 @@ def set_payment(booking_id):
             raise APIError("Booking not found.", 404)
         if row["status"] == "Cancelled":
             raise APIError("Cancelled bookings cannot take payments.", 409)
+        if row["status"] == "Pending Quote" and status == "Paid":
+            raise APIError("Approve the final quote and create its Razorpay link before recording payment.", 409)
+        if status == "Paid" and db.execute("""
+            SELECT 1 FROM booking_payment_links
+            WHERE booking_id=? AND status IN ('creating','created') LIMIT 1
+        """, (booking_id,)).fetchone():
+            raise APIError("A Razorpay quote link is still active. Wait for payment or cancel the booking before recording an offline payment.", 409)
         if status == "Unpaid" and row["payment_method"] in ("Razorpay", "Credits"):
             raise APIError("Do not mark a captured Razorpay payment unpaid. Review or refund it in Razorpay Dashboard.", 409)
         if row["payment_method"] in ("Razorpay", "Credits"):
