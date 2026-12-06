@@ -12,7 +12,7 @@ body: 'Hello, this is a test message from Replit!'
 }
 };
 const headers = {
-'Authorization': `Bearer ${token}`.
+'Authorization': 'Bearer ${token\}`,
 'Content-Type': 'application/json'
 };
 axios.post(url, data, { headers })
