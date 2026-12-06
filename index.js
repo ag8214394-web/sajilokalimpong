@@ -2,7 +2,7 @@ const axios = require('axios');
 const token = process.env.WHATSAPP_ACCESS_TOKEN;
 const phoneNumberId = process.env.PHONE_NUMBER_ID;
 const recipientPhoneNumber = '+919641272924';
-const url = `https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`;
+const url = `https://graph.facebook.com/v18.0/${process.env.PHONE_NUMBER_ID}/messages`
 const data = 
 messaging_product: 'whatsapp',
 to: recipientPhoneNumber,
