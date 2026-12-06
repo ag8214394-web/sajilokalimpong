@@ -3,9 +3,9 @@
    with its shared helpers and receives the functions below. */
 window.SajiloCustomer = function (core) {
   const I = window.SajiloI18n, T = I.T, TM = I.TM, orig = I.orig;
-  const { S, WA, $, app, esc, inr, fmt, catIco, api, toast, icons_, show, go, ensureRef, errBox, shrinkImg, waLink, reviewView, refreshDashboard } = core;
+  const { S, WA, $, app, esc, inr, fmt, priceLabel, catIco, api, toast, icons_, show, go, ensureRef, errBox, shrinkImg, waLink, reviewView, refreshDashboard } = core;
   const MAX_PHOTO = 1024 * 1024, MAX_SOURCE = 15 * 1024 * 1024;
-  const CURRENT = ["Pending Quote", "Pending", "Approved", "Accepted"], PAST = ["Completed", "Cancelled"];
+  const CURRENT = ["Pending", "Approved", "Accepted"], PAST = ["Completed", "Cancelled"];
   const STATUSES = CURRENT.concat(PAST);
   const hist = { view: "all", status: "", q: "" };
   let histUid = null;
@@ -107,7 +107,7 @@ window.SajiloCustomer = function (core) {
   function frequentStrip() {
     const fr = (S.fav && S.fav.frequent_services) || [];
     if (!fr.length) return "";
-    return `<section class="freq" aria-labelledby="freq-h"><h2 id="freq-h">${T("Book again")}</h2><p class="muted">${T("Services you use most. Request a booking and review the final price before payment.")}</p><div class="chips">${fr.map((c) => `<a class="chip" href="/book?category_id=${c.id}" data-link><span class="chip-ico">${catIco(c)}</span>${orig(esc(c.name))}<small>${Number(c.booking_count)} ${T("{n} bookings", { n: Number(c.booking_count) })}</small></a>`).join("")}<a class="chip ghost" href="/favorites" data-link><span class="chip-ico"><i data-lucide="bookmark"></i></span>${T("All saved")}</a></div></section>`;
+    return `<section class="freq" aria-labelledby="freq-h"><h2 id="freq-h">${T("Book again")}</h2><p class="muted">${T("Services you use most. Prices shown are today's starting prices.")}</p><div class="chips">${fr.map((c) => `<a class="chip" href="/book?category_id=${c.id}" data-link><span class="chip-ico">${catIco(c)}</span>${orig(esc(c.name))}<small>${Number(c.booking_count)} ${T("{n} bookings", { n: Number(c.booking_count) })}</small></a>`).join("")}<a class="chip ghost" href="/favorites" data-link><span class="chip-ico"><i data-lucide="bookmark"></i></span>${T("All saved")}</a></div></section>`;
   }
 
   /* ---------- history filters ---------- */
@@ -143,7 +143,7 @@ window.SajiloCustomer = function (core) {
     app.querySelectorAll("[data-reschedule]").forEach((b) => b.onclick = () => openReschedule(b.dataset.reschedule, b.dataset.date));
     applyHist();
   }
-  const canReschedule = (b) => ["Pending Quote", "Pending", "Approved"].includes(b.status) && new Date(b.scheduled_at).getTime() > Date.now();
+  const canReschedule = (b) => ["Pending", "Approved"].includes(b.status) && new Date(b.scheduled_at).getTime() > Date.now();
   const dayInKolkata = (v) => {
     const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date(v));
     const part = (type) => parts.find((item) => item.type === type)?.value || "";
@@ -157,7 +157,7 @@ window.SajiloCustomer = function (core) {
     dl.setAttribute("aria-labelledby", "reschedule-title");
     dl.innerHTML = `<h2 id="reschedule-title">${T("Reschedule appointment")}</h2><p class="muted">${T("Choose a real available slot in Kalimpong time. The old time stays booked until your new request succeeds.")}</p>
       <div class="field"><label for="reschedule-date">${T("New date")}</label><input id="reschedule-date" type="date" required></div><div id="reschedule-slots" aria-live="polite"><div class="skel"></div></div>
-      <p class="note">${T("After a successful change, your request returns to Sajilo review. The reference, quote and payment status stay unchanged.")}</p>
+      <p class="note">${T("After a successful change, the booking returns to Pending for Sajilo review. The reference, price, payment and credits stay unchanged.")}</p>
       <div class="actions"><button class="btn" id="reschedule-confirm" type="button" disabled>${T("Confirm new time")}</button><button class="btn alt" type="button" data-reschedule-close>${T("Cancel")}</button></div>`;
     document.body.appendChild(dl); dl.showModal();
     const dateInput = $("#reschedule-date", dl), slotsBox = $("#reschedule-slots", dl), confirmButton = $("#reschedule-confirm", dl);
@@ -213,18 +213,11 @@ window.SajiloCustomer = function (core) {
   const row = (k, v) => v ? `<div><dt>${k}</dt><dd>${v}</dd></div>` : "";
   function detailHtml(d) {
     const pay = d.payment_status ? esc(d.payment_status) + (d.payment_method ? " &middot; " + esc(d.payment_method) : "") + (d.payment_id || d.razorpay_payment_id ? `<br><span class="ref">${esc(d.payment_id || d.razorpay_payment_id)}</span>` : "") : T("Not paid");
-    const quotePayment = d.payment_link_status === "created" && d.payment_link_url && d.payment_status !== "Paid"
-      ? `<a class="btn gold sm" href="${esc(d.payment_link_url)}" target="_blank" rel="noopener noreferrer"><i data-lucide="wallet"></i> ${T("Pay {price} securely", { price: inr(d.price) })}</a>`
-      : d.payment_link_status === "paid_conflict"
-        ? `<div class="note warn-line">${T("Razorpay received a payment that needs Sajilo review. Do not pay again.")}</div>`
-        : ["cancelled", "expired"].includes(d.payment_link_status) && d.payment_status !== "Paid"
-          ? `<div class="note">${T("This payment link is no longer active. Contact Sajilo for help.")}</div>`
-          : "";
     const code = d.completion_code && CURRENT.includes(d.status) ? `<div class="note">${T("Completion code:")} <strong style="font-size:1.3rem;letter-spacing:.2em">${esc(d.completion_code)}</strong><br><small>${T("Share only after the work is finished.")}</small></div>` : "";
     const reschedulable = canReschedule(d);
     const rescheduleInfo = reschedulable ? "" : d.status === "Accepted" ? `<div class="note">${T("Your provider has accepted or started this job. Contact them or Sajilo to coordinate a time change; self-rescheduling is locked to protect the active dispatch.")}</div>` : ["Completed", "Cancelled"].includes(d.status) ? `<div class="note">${T("This booking has ended, so its appointment cannot be changed. Use Book again to create a new request.")}</div>` : new Date(d.scheduled_at).getTime() <= Date.now() ? `<div class="note">${T("This appointment time has passed, so it cannot be rescheduled.")}</div>` : "";
     return `<div class="bk-top"><div><span class="ref">${esc(d.reference)}</span><h2 id="dlg-h" style="font-size:1.6rem;margin:4px 0 0">${orig(esc(d.category_name))}</h2></div><span class="badge s-${esc(d.status)}">${esc(T(d.status))}</span></div>
-    <dl class="dl">${row(T("Requested"), d.created_at ? esc(fmt(d.created_at)) : "")}${row(T("Scheduled for"), esc(fmt(d.scheduled_at)))}${row(T("Address"), orig(esc(d.address) + ", " + esc(d.city)))}${row(T("Map pin"), d.latitude != null ? `<a href="https://www.google.com/maps/search/?api=1&query=${Number(d.latitude)},${Number(d.longitude)}" target="_blank" rel="noopener">${Number(d.latitude).toFixed(5)}, ${Number(d.longitude).toFixed(5)}</a>` : "")}${row(T("Contact phone"), esc(d.phone))}${row(T("Notes"), orig(esc(d.notes)))}${row(d.price_set ? T("Final price") : T("Final price after review"), d.price != null ? inr(d.price) : T("Quote pending"))}${row(T("Payment"), pay)}</dl>${quotePayment}<dl class="dl" style="border:0;margin-top:0;padding-top:0">${row(T("Provider"), d.provider_name ? orig(esc(d.provider_name)) + (d.provider_available ? "" : ` <span class="badge s-Cancelled">${T("No longer available")}</span>`) : T("Awaiting provider match"))}</dl>
+    <dl class="dl">${row(T("Requested"), d.created_at ? esc(fmt(d.created_at)) : "")}${row(T("Scheduled for"), esc(fmt(d.scheduled_at)))}${row(T("Address"), orig(esc(d.address) + ", " + esc(d.city)))}${row(T("Map pin"), d.latitude != null ? `<a href="https://www.google.com/maps/search/?api=1&query=${Number(d.latitude)},${Number(d.longitude)}" target="_blank" rel="noopener">${Number(d.latitude).toFixed(5)}, ${Number(d.longitude).toFixed(5)}</a>` : "")}${row(T("Contact phone"), esc(d.phone))}${row(T("Notes"), orig(esc(d.notes)))}${row(d.price_set ? T("Price") : T("Indicative price"), d.price != null ? inr(d.price) : T("Quote pending"))}${row(T("Payment"), pay)}</dl>${core.payBreakdown ? core.payBreakdown(d) : ""}<dl class="dl" style="border:0;margin-top:0;padding-top:0">${row(T("Provider"), d.provider_name ? orig(esc(d.provider_name)) + (d.provider_available ? "" : ` <span class="badge s-Cancelled">${T("No longer available")}</span>`) : T("Awaiting provider match"))}</dl>
      ${d.status === "Accepted" ? `<section class="trk-view" id="dlTrack" aria-live="polite" aria-label="${T("Provider live location")}"><div class="skel" style="height:60px"></div></section>` : ""}${code}${rescheduleInfo}${reviewView(d)}${contactBlock(d)}
      <div class="actions" style="margin-top:14px">${reschedulable ? `<button class="btn" type="button" data-detail-reschedule="${d.id}" data-date="${dayInKolkata(d.scheduled_at)}"><i data-lucide="calendar-clock"></i> ${T("Reschedule")}</button>` : ""}<a class="btn sm" href="/book?reorder_id=${d.id}" data-link data-close><i data-lucide="repeat"></i> ${T("Book again")}</a><button class="btn alt sm" type="button" data-close>${T("Close")}</button></div>`;
   }
@@ -253,7 +246,8 @@ window.SajiloCustomer = function (core) {
 
   /* ---------- reorder note ---------- */
   function reorderNote(ro) {
-    return `<div class="note reorder-note" role="status"><strong>${T("Booking again.")}</strong> ${esc(TM(ro.message))} ${T("No payment is due now. Sajilo will review the request and share the final price.")} ${T("Nothing is sent until you press Request booking.")}${ro.provider_available || !ro.had_provider ? "" : `<br><span class="warn-line"><i data-lucide="triangle-alert"></i> ${T("Your previous provider is no longer available, so this request is set to No preference. Sajilo will match an owner-approved provider.")}</span>`}</div>`;
+    const cat = S.categories.find((c) => c.id === ro.category_id);
+    return `<div class="note reorder-note" role="status"><strong>${T("Booking again.")}</strong> ${esc(TM(ro.message))} ${T("Current price:")} <strong>${cat ? priceLabel(cat) : Number(ro.current_price) > 0 ? T("From {price}", { price: inr(ro.current_price) }) : T("Request a quote")}</strong>. ${T("Nothing is sent until you press Request booking.")}${ro.provider_available || !ro.had_provider ? "" : `<br><span class="warn-line"><i data-lucide="triangle-alert"></i> ${T("Your previous provider is no longer available, so this request is set to No preference. Sajilo will match an owner-approved provider.")}</span>`}</div>`;
   }
 
   /* ---------- profile ---------- */
@@ -362,7 +356,7 @@ window.SajiloCustomer = function (core) {
   function renderFavorites() {
     if (!S.fav || location.pathname !== "/favorites") return;
     const f = S.fav, t = token();
-    const svc = f.services.length ? `<div class="grid">${f.services.map((c) => `<article class="card fav-card">${saveSvcBtn(c)}<div class="ico">${catIco(c)}</div><h3>${orig(esc(c.name))}</h3><a class="btn sm" href="/book?category_id=${c.id}" data-link>${T("Book this")}</a></article>`).join("")}</div>`
+    const svc = f.services.length ? `<div class="grid">${f.services.map((c) => `<article class="card fav-card">${saveSvcBtn(c)}<div class="ico">${catIco(c)}</div><h3>${orig(esc(c.name))}</h3><p class="price">${priceLabel(c)}</p><a class="btn sm" href="/book?category_id=${c.id}" data-link>${T("Book this")}</a></article>`).join("")}</div>`
       : `<div class="empty"><div class="ico"><i data-lucide="bookmark"></i></div><h3>${T("No saved services")}</h3><p>${T("Tap Save on any service to keep it here.")}</p><a class="btn alt sm" href="/services" data-link>${T("Browse services")}</a></div>`;
     const prov = f.providers.length ? `<div class="grid">${f.providers.map((x) => x.available && x.provider
       ? `<article class="card fav-card">${saveProvBtn(x.provider)}<h3>${orig(esc(x.name))}</h3><p class="pbadges"><span class="okbadge"><i data-lucide="badge-check"></i> ${T("Owner-approved")}</span></p><p class="muted">${orig(esc(x.provider.category_name))} · ${orig(esc(x.provider.city))}</p><a class="btn sm" href="/book?provider_id=${x.provider.id}&category_id=${x.provider.category_id}" data-link>${T("Book")} ${orig(esc(x.name.split(" ")[0]))}</a></article>`

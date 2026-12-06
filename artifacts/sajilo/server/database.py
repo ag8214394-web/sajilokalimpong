@@ -230,16 +230,10 @@ def provider_record(provider_id, private=False):
 
 
 BOOKING_SELECT = """
-    SELECT b.*, c.name AS category_name, u.name AS customer_name,
+    SELECT b.*, c.name AS category_name, c.base_price AS category_price, u.name AS customer_name,
            COALESCE(p.name,b.provider_name_snapshot) AS provider_name,
            COALESCE((SELECT SUM(r.amount_paise)::bigint FROM credit_redemptions r
-                     WHERE r.booking_id=b.id AND r.status='reserved'),0) AS credit_reserved_paise,
-           (SELECT l.short_url FROM booking_payment_links l WHERE l.booking_id=b.id
-            ORDER BY l.created_at DESC,l.id DESC LIMIT 1) AS payment_link_url,
-           (SELECT l.status FROM booking_payment_links l WHERE l.booking_id=b.id
-            ORDER BY l.created_at DESC,l.id DESC LIMIT 1) AS payment_link_status,
-           (SELECT l.razorpay_payment_id FROM booking_payment_links l WHERE l.booking_id=b.id
-            ORDER BY l.created_at DESC,l.id DESC LIMIT 1) AS razorpay_payment_id
+                     WHERE r.booking_id=b.id AND r.status='reserved'),0) AS credit_reserved_paise
     FROM bookings b JOIN categories c ON c.id=b.category_id
     JOIN users u ON u.id=b.customer_id LEFT JOIN users p ON p.id=b.provider_id
 """
@@ -266,9 +260,9 @@ def booking_data(row, keep_code=False):
     if not viewer or viewer["role"] == "provider":
         data.pop("whatsapp_phone", None)
         data.pop("whatsapp_opt_in", None)
-        data.pop("payment_link_url", None)
-        data.pop("payment_link_status", None)
-        data.pop("razorpay_payment_id", None)
     data["price_set"] = data["price"] is not None
+    category_price = data.pop("category_price", None)
+    if data["price"] is None:
+        data["price"] = category_price
     data["reference"] = f"SJL-{data['id']:05d}"
     return data

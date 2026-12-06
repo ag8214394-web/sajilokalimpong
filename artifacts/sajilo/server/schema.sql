@@ -54,17 +54,13 @@ CREATE TABLE IF NOT EXISTS bookings (
     payment_method TEXT CHECK(payment_method IN ('Cash','UPI','Other','Razorpay','Credits')),
     paid_at TEXT,
     commission_percent DOUBLE PRECISION,
-    status TEXT NOT NULL DEFAULT 'Pending Quote'
-        CHECK(status IN ('Pending Quote','Pending','Approved','Accepted','Completed','Cancelled')),
+    status TEXT NOT NULL DEFAULT 'Pending'
+        CHECK(status IN ('Pending','Approved','Accepted','Completed','Cancelled')),
     created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'utc','YYYY-MM-DD"T"HH24:MI:SS"Z"')
 );
 CREATE INDEX IF NOT EXISTS bookings_customer_idx ON bookings(customer_id);
 CREATE INDEX IF NOT EXISTS bookings_provider_idx ON bookings(provider_id,status);
 ALTER TABLE bookings ADD COLUMN IF NOT EXISTS provider_name_snapshot TEXT;
-ALTER TABLE bookings DROP CONSTRAINT IF EXISTS bookings_status_check;
-ALTER TABLE bookings ALTER COLUMN status SET DEFAULT 'Pending Quote';
-ALTER TABLE bookings ADD CONSTRAINT bookings_status_check
-    CHECK(status IN ('Pending Quote','Pending','Approved','Accepted','Completed','Cancelled'));
 CREATE TABLE IF NOT EXISTS login_attempts (
     key TEXT NOT NULL,
     attempted_at BIGINT NOT NULL
@@ -136,22 +132,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_open_booking_idx
 CREATE UNIQUE INDEX IF NOT EXISTS payment_orders_open_membership_idx
     ON payment_orders(provider_id,membership_plan)
     WHERE kind='membership' AND status IN ('creating','created');
-CREATE TABLE IF NOT EXISTS booking_payment_links (
-    id TEXT PRIMARY KEY,
-    booking_id INTEGER NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
-    amount_paise BIGINT NOT NULL CHECK(amount_paise >= 100),
-    currency TEXT NOT NULL DEFAULT 'INR' CHECK(currency='INR'),
-    razorpay_payment_link_id TEXT UNIQUE,
-    razorpay_payment_id TEXT UNIQUE,
-    short_url TEXT,
-    status TEXT NOT NULL CHECK(status IN ('creating','created','paid','paid_conflict','cancelled','expired','failed')),
-    created_at BIGINT NOT NULL,
-    paid_at BIGINT
-);
-CREATE INDEX IF NOT EXISTS booking_payment_links_booking_idx
-    ON booking_payment_links(booking_id,created_at DESC);
-CREATE UNIQUE INDEX IF NOT EXISTS booking_payment_links_open_idx
-    ON booking_payment_links(booking_id) WHERE status IN ('creating','created');
 CREATE TABLE IF NOT EXISTS whatsapp_messages (
     id TEXT PRIMARY KEY,
     booking_reference TEXT,
@@ -412,16 +392,10 @@ CREATE TABLE IF NOT EXISTS booking_schedule_changes (
     new_scheduled_at TEXT NOT NULL,
     previous_slot_id BIGINT,
     new_slot_id BIGINT,
-    previous_status TEXT NOT NULL CHECK(previous_status IN ('Pending Quote','Pending','Approved')),
-    new_status TEXT NOT NULL CHECK(new_status IN ('Pending Quote','Pending')),
+    previous_status TEXT NOT NULL CHECK(previous_status IN ('Pending','Approved')),
+    new_status TEXT NOT NULL CHECK(new_status='Pending'),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-ALTER TABLE booking_schedule_changes DROP CONSTRAINT IF EXISTS booking_schedule_changes_previous_status_check;
-ALTER TABLE booking_schedule_changes ADD CONSTRAINT booking_schedule_changes_previous_status_check
-    CHECK(previous_status IN ('Pending Quote','Pending','Approved'));
-ALTER TABLE booking_schedule_changes DROP CONSTRAINT IF EXISTS booking_schedule_changes_new_status_check;
-ALTER TABLE booking_schedule_changes ADD CONSTRAINT booking_schedule_changes_new_status_check
-    CHECK(new_status IN ('Pending Quote','Pending'));
 CREATE INDEX IF NOT EXISTS booking_schedule_changes_booking_idx
     ON booking_schedule_changes(booking_id,id);
 

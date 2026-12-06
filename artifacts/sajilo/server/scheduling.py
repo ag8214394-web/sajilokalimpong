@@ -14,14 +14,14 @@ from .arrival import stop_tracking
 
 scheduling = Blueprint("scheduling", __name__, url_prefix="/sajilo-api")
 IST = ZoneInfo("Asia/Kolkata")
-ACTIVE = "('Pending Quote','Pending','Approved','Accepted')"
+ACTIVE = "('Pending','Approved','Accepted')"
 SLOTS = """SELECT s.*,u.name AS provider_name,u.status AS provider_status,
            COALESCE(sa.available,TRUE) AS service_available,sa.reason AS service_reason,
            COALESCE(pa.available,TRUE) AS provider_available,pa.reason AS provider_reason,
            (SELECT bp.reason FROM provider_busy_periods bp WHERE bp.provider_id=s.provider_id
              AND bp.start_at<s.end_at AND bp.end_at>s.start_at LIMIT 1) AS busy_reason,
            EXISTS(SELECT 1 FROM bookings bk WHERE bk.provider_id=s.provider_id
-             AND bk.status IN ('Pending Quote','Pending','Approved','Accepted')
+             AND bk.status IN ('Pending','Approved','Accepted')
              AND bk.scheduled_at::timestamptz<s.end_at
              AND COALESCE(bk.schedule_end_at,bk.scheduled_at::timestamptz+interval '1 hour')>s.start_at) AS booking_busy,
            (SELECT COUNT(*) FROM bookings b WHERE b.slot_id=s.id AND b.status<>'Cancelled') AS reserved
@@ -114,7 +114,7 @@ def slot_data(db, row, preferred=None, exclude_booking=None):
     booking_busy = bool(row["booking_busy"])
     if exclude_booking is not None and row["provider_id"]:
         booking_busy = bool(db.execute("""SELECT 1 FROM bookings b WHERE b.provider_id=?
-            AND b.id<>? AND b.status IN ('Pending Quote','Pending','Approved','Accepted')
+            AND b.id<>? AND b.status IN ('Pending','Approved','Accepted')
             AND b.scheduled_at::timestamptz<? AND
             COALESCE(b.schedule_end_at,b.scheduled_at::timestamptz+interval '1 hour')>? LIMIT 1""",
             (row["provider_id"], exclude_booking, row["end_at"], row["start_at"])).fetchone())
@@ -240,7 +240,7 @@ def customer_booking(db, booking_id, lock=False):
                      (" FOR UPDATE" if lock else ""), (booking_id, g.user["id"])).fetchone()
     if not row:
         raise APIError("Booking not found.", 404)
-    if row["status"] not in ("Pending Quote", "Pending", "Approved"):
+    if row["status"] not in ("Pending", "Approved"):
         if row["status"] == "Accepted":
             raise APIError("Your provider has accepted or started this job. Contact them or Sajilo to coordinate a time change.", 409)
         raise APIError("This booking has ended or was cancelled. Create a new booking instead.", 409)
@@ -297,7 +297,7 @@ def reschedule_booking(booking_id):
         old_status = booking["status"]
         old_start = booking["scheduled_at"]
         old_slot = booking["slot_id"]
-        new_status = "Pending Quote" if old_status == "Pending Quote" else "Pending"
+        new_status = "Pending"
         stop_tracking(db, booking_id, "Location sharing ended because the appointment was rescheduled.")
         db.execute("""UPDATE bookings SET scheduled_at=?,slot_id=?,schedule_end_at=?,provider_id=?,status=?
                       WHERE id=?""",

@@ -64,10 +64,7 @@ SajiloI18n.add("common", {
   "Sign in": ["साइन इन", "साइन इन"],
   /* statuses (display only; canonical values are unchanged) */
   "Pending": ["लंबित", "बाँकी"],
-  "Pending Quote": ["कोटेशन की प्रतीक्षा", "कोटेसन पर्खाइमा"],
   "Approved": ["स्वीकृत", "स्वीकृत"],
-  "Final price": ["अंतिम कीमत", "अन्तिम मूल्य"],
-  "Final price after review": ["समीक्षा के बाद अंतिम कीमत", "समीक्षापछि अन्तिम मूल्य"],
   "Accepted": ["स्वीकार किया", "स्वीकार गरियो"],
   "Completed": ["पूरा", "सम्पन्न"],
   "Cancelled": ["रद्द", "रद्द"],

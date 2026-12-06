@@ -1,6 +1,5 @@
 import secrets
 from datetime import datetime, timezone, timedelta
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from flask import Blueprint, Response, jsonify, request, g, current_app
 from .database import commission_for, get_db, categories, provider_record, BOOKING_SELECT, booking_data, booking_record
 from . import whatsapp
@@ -13,50 +12,25 @@ from .security import APIError, body, text, phone, phone_key, integer, number, r
 marketplace = Blueprint("marketplace", __name__, url_prefix="/sajilo-api")
 
 
-def inr_text(value):
-    try:
-        amount = Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-    except (InvalidOperation, TypeError, ValueError):
-        return "₹amount pending"
-    sign = "-" if amount < 0 else ""
-    whole, fraction = f"{abs(amount):.2f}".split(".")
-    if len(whole) > 3:
-        grouped = whole[-3:]
-        whole = whole[:-3]
-        while whole:
-            grouped = whole[-2:] + "," + grouped
-            whole = whole[:-2]
-        whole = grouped
-    return f"₹{sign}{whole}.{fraction}"
-
-
-def notify_customer(booking_id, text_message, payment_link_url=None):
+def notify_customer(booking_id, text_message):
     row = get_db().execute("""SELECT b.id,b.status,b.whatsapp_phone,b.whatsapp_opt_in,b.scheduled_at,
-                                     b.price,c.name AS category_name,
+                                     COALESCE(b.price,c.base_price) AS price,c.name AS category_name,
                                      u.name AS customer_name,p.name AS provider_name
                               FROM bookings b JOIN users u ON u.id=b.customer_id
                               JOIN categories c ON c.id=b.category_id
                               LEFT JOIN users p ON p.id=b.provider_id
                               WHERE b.id=?""", (booking_id,)).fetchone()
     if not row or not row["whatsapp_opt_in"] or not row["whatsapp_phone"]:
-        return False
+        return
     message = f"Booking SJL-{row['id']:05d}: {text_message}"
-    if payment_link_url:
-        message = (
-            f"Namaste {row['customer_name']} ji! Sajilo ne booking SJL-{row['id']:05d} ka final quote approve kiya hai. "
-            f"Service: {row['category_name']}. Final amount: {inr_text(row['price'])}. "
-            f"Provider: {row['provider_name'] or 'Sajilo team'}. "
-            f"Pay securely using this Razorpay link: {payment_link_url}. "
-            "Payment is requested only after Sajilo review. Help: +91 3552-355627."
-        )
-    elif row["status"] in ("Pending", "Pending Quote"):
+    if row["status"] == "Pending":
         from zoneinfo import ZoneInfo
         scheduled = datetime.fromisoformat(row["scheduled_at"].replace("Z", "+00:00"))
         local_time = scheduled.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y, %I:%M %p")
         message = (
             f"Namaste {row['customer_name']} ji! Sajilo ko booking request mil gayi hai. "
             f"Reference: SJL-{row['id']:05d}. Service: {row['category_name']}. "
-            f"Requested date/time: {local_time}. Abhi payment nahi karna hai. Sajilo team request review karke final quote bhejegi. "
+            f"Requested date/time: {local_time}. Abhi request review me hai; provider assign hone par update bhejenge. "
             "Help: +91 3552-355627."
         )
     elif row["status"] == "Approved":
@@ -71,7 +45,6 @@ def notify_customer(booking_id, text_message, payment_link_url=None):
             "Final price provider confirm karega. Help: +91 3552-355627."
         )
     whatsapp.send_update(phone_key(row["whatsapp_phone"]), message)
-    return True
 
 
 @marketplace.get("/healthz")
@@ -276,11 +249,11 @@ def create_booking():
                     integer(data, "slot_id") if data.get("slot_id") is not None else None)
         cursor = db.execute("""
             INSERT INTO bookings
-            (customer_id,category_id,provider_id,phone,whatsapp_phone,whatsapp_opt_in,address,city,scheduled_at,latitude,longitude,notes,slot_id,schedule_end_at,status,price)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'Pending Quote',NULL)
+            (customer_id,category_id,provider_id,phone,whatsapp_phone,whatsapp_opt_in,address,city,scheduled_at,latitude,longitude,notes,slot_id,schedule_end_at,price)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,(SELECT base_price FROM categories WHERE id=?))
         """, (g.user["id"], category_id, provider_id, contact,
               phone_key(whatsapp_contact) if whatsapp_contact else None, whatsapp_opt_in, address, city,
-               date.isoformat().replace("+00:00", "Z"), lat, lng, notes, slot_id, end_at))
+               date.isoformat().replace("+00:00", "Z"), lat, lng, notes, slot_id, end_at, category_id))
         bid = cursor.lastrowid
         refresh_alerts(db, category_id)
     if whatsapp_opt_in:
@@ -349,21 +322,14 @@ def customer_cancel(booking_id):
                          (booking_id, g.user["id"])).fetchone()
         if not row:
             raise APIError("Booking not found.", 404)
-        if row["status"] not in ("Pending Quote", "Pending", "Approved", "Accepted"):
+        if row["status"] not in ("Pending", "Approved", "Accepted"):
             raise APIError("Only active bookings can be cancelled.", 409)
-        link_in_progress = db.execute("""
-            SELECT 1 FROM booking_payment_links WHERE booking_id=? AND status='creating' LIMIT 1
-        """, (booking_id,)).fetchone()
-        if link_in_progress:
-            raise APIError("Sajilo is preparing your quote payment link. Try cancelling again in a moment.", 409)
         refresh_alerts(db, row["category_id"], False)
         stop_tracking(db, booking_id, "The customer cancelled this booking.")
         db.execute("UPDATE bookings SET status='Cancelled',completion_code=NULL WHERE id=?", (booking_id,))
         credits.restore_booking(db, booking_id)
         process_event(db, booking_id)
         refresh_alerts(db, row["category_id"])
-    from .booking_payments import cancel_booking_payment_links
-    cancel_booking_payment_links(booking_id)
     return jsonify(booking_record(booking_id, keep_code=True))
 
 
