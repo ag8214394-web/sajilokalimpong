@@ -162,10 +162,19 @@ class SchedulingTests(unittest.TestCase):
         _, a = self.account()
         _, b = self.account()
         first, second = self.book(a, sid, slot).json, self.book(b, sid, slot).json
-        for booking, expected in [(first, 200), (second, 409)]:
-            result = self.client.patch(f"/sajilo-api/owner/bookings/{booking['id']}",
-                                      json={"status": "Approved", "provider_id": p["id"]}, headers=self.headers)
-            self.assertEqual(result.status_code, expected, result.json)
+        def create_link(_method, path, payload):
+            self.assertEqual(path, "payment_links")
+            return {
+                "id": "plink_" + payload["reference_id"],
+                "short_url": "https://rzp.io/i/" + payload["reference_id"],
+                "amount": payload["amount"], "currency": "INR", "status": "created",
+                "reference_id": payload["reference_id"],
+            }
+        with patch("server.payments._gateway_request", side_effect=create_link):
+            for booking, expected in [(first, 201), (second, 409)]:
+                result = self.client.post(f"/sajilo-api/owner/bookings/{booking['id']}/quote",
+                                          json={"price": 500, "provider_id": p["id"]}, headers=self.headers)
+                self.assertEqual(result.status_code, expected, result.json)
         self.assertEqual(self.client.patch(f"/sajilo-api/scheduling/slots/{sid}",
                          json={"capacity": 1}, headers=self.headers).status_code, 409)
         self.assertEqual(self.book(a, None, slot).status_code, 409)

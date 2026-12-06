@@ -279,7 +279,7 @@ class OwnerProviderTests(unittest.TestCase):
         self.assertEqual(provider_client.delete("/sajilo-api/owner/customers/1",
                                                 headers={"X-CSRF-Token": "provider-csrf"}).status_code, 403)
 
-    def test_booking_whatsapp_opt_in_sends_confirmation_to_booking_number(self):
+    def test_quote_booking_starts_unpriced_and_sends_approved_payment_link_by_opt_in(self):
         provider = self.post().json
         with database.connect() as db:
             customer_id = db.execute("""
@@ -292,35 +292,72 @@ class OwnerProviderTests(unittest.TestCase):
         payload = {
             "category_id": 1, "address": "Test address, Kalimpong", "city": "Kalimpong",
             "phone": "9876543210", "whatsapp_phone": "+91 9123456789", "whatsapp_opt_in": True,
-            "scheduled_at": "2027-01-01T12:00:00Z", "latitude": 27.0594, "longitude": 88.4692,
+            "scheduled_at": "2027-01-01T04:30:00Z", "latitude": 27.0594, "longitude": 88.4692,
         }
         with patch("server.marketplace.whatsapp.send_update") as send_update:
             response = customer.post("/sajilo-api/bookings", json=payload, headers={"X-CSRF-Token": "customer-csrf"})
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 201, response.json)
         booking = response.json
         self.assertEqual(booking["whatsapp_phone"], "919123456789")
         self.assertTrue(booking["whatsapp_opt_in"])
+        self.assertEqual(booking["status"], "Pending Quote")
+        self.assertIsNone(booking["price"])
+        self.assertFalse(booking["price_set"])
         send_update.assert_called_once()
         recipient, receipt = send_update.call_args.args
         self.assertEqual(recipient, "919123456789")
         self.assertIn("booking request mil gayi hai", receipt)
         self.assertIn("Plumbing", receipt)
-        self.assertIn("review me hai", receipt)
+        self.assertIn("payment nahi karna hai", receipt)
         self.assertIn("SJL-", receipt)
-        with patch("server.marketplace.whatsapp.send_update") as send_update:
-            approved = self.client.patch(
-                f"/sajilo-api/owner/bookings/{booking['id']}",
-                json={"status": "Approved", "provider_id": provider["id"]},
+
+        blocked_order = customer.post(
+            f"/sajilo-api/payments/bookings/{booking['id']}/order",
+            json={}, headers={"X-CSRF-Token": "customer-csrf"},
+        )
+        self.assertEqual(blocked_order.status_code, 409)
+        blocked_approval = self.client.patch(
+            f"/sajilo-api/owner/bookings/{booking['id']}",
+            json={"status": "Approved", "provider_id": provider["id"], "price": 750},
+            headers=self.headers,
+        )
+        self.assertEqual(blocked_approval.status_code, 409)
+
+        def create_link(_method, path, payload):
+            self.assertEqual(path, "payment_links")
+            ref = payload["reference_id"]
+            return {
+                "id": "plink_" + ref, "short_url": "https://rzp.io/i/" + ref,
+                "amount": payload["amount"], "currency": "INR", "status": "created",
+                "reference_id": ref,
+            }
+
+        with patch("server.payments._gateway_request", side_effect=create_link), \
+                patch("server.marketplace.whatsapp.send_update") as send_update:
+            approved = self.client.post(
+                f"/sajilo-api/owner/bookings/{booking['id']}/quote",
+                json={"price": 750, "provider_id": provider["id"]},
                 headers=self.headers,
             )
-        self.assertEqual(approved.status_code, 200)
+        self.assertEqual(approved.status_code, 201, approved.json)
+        self.assertEqual(approved.json["status"], "Approved")
+        self.assertEqual(approved.json["price"], 750)
+        self.assertTrue(approved.json["payment_link_url"].startswith("https://rzp.io/i/"))
+        self.assertTrue(approved.json["whatsapp_queued"])
         send_update.assert_called_once()
         recipient, message = send_update.call_args.args
         self.assertEqual(recipient, "919123456789")
-        self.assertIn("booking confirm ho gayi", message)
+        self.assertIn("final quote approve kiya hai", message)
+        self.assertIn("₹750.00", message)
+        self.assertIn(approved.json["payment_link_url"], message)
         self.assertIn("Plumbing", message)
         self.assertIn(provider["name"], message)
         self.assertIn("SJL-", message)
+        duplicate_order = customer.post(
+            f"/sajilo-api/payments/bookings/{booking['id']}/order",
+            json={}, headers={"X-CSRF-Token": "customer-csrf"},
+        )
+        self.assertEqual(duplicate_order.status_code, 409)
 
         provider_client = self.app.test_client()
         with provider_client.session_transaction() as session:
@@ -328,26 +365,61 @@ class OwnerProviderTests(unittest.TestCase):
         provider_booking = provider_client.get("/sajilo-api/bookings").json[0]
         self.assertNotIn("whatsapp_phone", provider_booking)
         self.assertNotIn("whatsapp_opt_in", provider_booking)
+        self.assertNotIn("payment_link_url", provider_booking)
 
         payload["whatsapp_opt_in"] = False
         payload["whatsapp_phone"] = ""
-        payload["scheduled_at"] = "2027-01-02T12:00:00Z"
+        payload["scheduled_at"] = "2027-01-02T04:30:00Z"
         with patch("server.marketplace.whatsapp.send_update") as send_update:
             no_opt_in = customer.post(
                 "/sajilo-api/bookings", json=payload, headers={"X-CSRF-Token": "customer-csrf"}
             )
         send_update.assert_not_called()
         self.assertEqual(no_opt_in.status_code, 201)
+        self.assertEqual(no_opt_in.json["status"], "Pending Quote")
         self.assertFalse(no_opt_in.json["whatsapp_opt_in"])
         self.assertIsNone(no_opt_in.json["whatsapp_phone"])
-        with patch("server.marketplace.whatsapp.send_update") as send_update:
-            approved_without_opt_in = self.client.patch(
-                f"/sajilo-api/owner/bookings/{no_opt_in.json['id']}",
-                json={"status": "Approved", "provider_id": provider["id"]},
+        with patch("server.payments._gateway_request", side_effect=create_link), \
+                patch("server.marketplace.whatsapp.send_update") as send_update:
+            approved_without_opt_in = self.client.post(
+                f"/sajilo-api/owner/bookings/{no_opt_in.json['id']}/quote",
+                json={"price": 900, "provider_id": provider["id"]},
                 headers=self.headers,
             )
-        self.assertEqual(approved_without_opt_in.status_code, 200)
+        self.assertEqual(approved_without_opt_in.status_code, 201, approved_without_opt_in.json)
+        self.assertTrue(approved_without_opt_in.json["payment_link_url"].startswith("https://rzp.io/i/"))
+        self.assertFalse(approved_without_opt_in.json["whatsapp_queued"])
         send_update.assert_not_called()
+
+    def test_invalid_razorpay_quote_link_does_not_approve_or_set_a_price(self):
+        provider = self.post().json
+        with database.connect() as db:
+            customer_id = db.execute("""
+                INSERT INTO users(name,email,mobile,password_hash,role,status)
+                VALUES ('Quote Customer','quote@example.test','9876543212','x','customer','approved')
+            """).lastrowid
+        booking_id = self.add_booking(None, customer_id, "Pending Quote")
+        bad_link = {
+            "id": "plink_wrongamount", "short_url": "https://rzp.io/i/wrongamount",
+            "amount": 49900, "currency": "INR", "status": "created",
+        }
+        with patch("server.payments._gateway_request", side_effect=[bad_link, {}]) as gateway:
+            response = self.client.post(
+                f"/sajilo-api/owner/bookings/{booking_id}/quote",
+                json={"price": 500, "provider_id": provider["id"]},
+                headers=self.headers,
+            )
+        self.assertEqual(response.status_code, 502, response.json)
+        self.assertEqual(gateway.call_count, 2)
+        self.assertEqual(gateway.call_args_list[1].args[:2],
+                         ("POST", "payment_links/plink_wrongamount/cancel"))
+        with database.connect() as db:
+            booking = db.execute("SELECT status,price FROM bookings WHERE id=?", (booking_id,)).fetchone()
+            link_status = db.execute(
+                "SELECT status FROM booking_payment_links WHERE booking_id=?", (booking_id,)
+            ).fetchone()[0]
+        self.assertEqual((booking["status"], booking["price"], link_status),
+                         ("Pending Quote", None, "failed"))
 
     def test_admin_can_update_whatsapp_template_name_used_for_notifications(self):
         from server import whatsapp
@@ -904,6 +976,87 @@ class OwnerProviderTests(unittest.TestCase):
             ).fetchone()[0]
         self.assertEqual((booking["payment_status"], booking["payment_method"]), ("Paid", "Razorpay"))
         self.assertEqual(membership_count, 1)
+
+    def test_signed_payment_link_webhook_verifies_quote_amount_and_is_idempotent(self):
+        provider = self.post().json
+        customer = self.make_customer_client("quote-webhook@example.test")
+        with customer.session_transaction() as session:
+            customer_id = session["uid"]
+        booking_id = self.add_booking(provider["id"], customer_id)
+        with database.connect() as db:
+            db.execute("UPDATE bookings SET price=350,status='Approved' WHERE id=?", (booking_id,))
+            db.execute("""
+                INSERT INTO booking_payment_links
+                    (id,booking_id,amount_paise,razorpay_payment_link_id,short_url,status,created_at)
+                VALUES ('quote-link-ref-000000000001',?,35000,'plink_quotehook1',
+                        'https://rzp.io/i/quotehook','created',?)
+            """, (booking_id, int(time.time())))
+        event = {
+            "event": "payment_link.paid",
+            "payload": {
+                "payment_link": {"entity": {
+                    "id": "plink_quotehook1", "amount": 35000, "amount_paid": 35000,
+                    "currency": "INR", "status": "paid",
+                }},
+                "payment": {"entity": {
+                    "id": "pay_quotehook1", "amount": 35000, "currency": "INR",
+                    "status": "captured",
+                }},
+            },
+        }
+        raw = json.dumps(event, separators=(",", ":")).encode()
+        secret = "quote-payment-link-hook-secret"
+        signature = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+        with patch.dict(os.environ, {"RAZORPAY_WEBHOOK_SECRET": secret}):
+            client = self.app.test_client()
+            first = client.post("/sajilo-api/payments/webhook", data=raw, content_type="application/json",
+                                headers={"X-Razorpay-Signature": signature})
+            duplicate = client.post("/sajilo-api/payments/webhook", data=raw, content_type="application/json",
+                                    headers={"X-Razorpay-Signature": signature})
+        self.assertEqual((first.status_code, duplicate.status_code), (200, 200))
+        self.assertEqual(first.json["result"]["status"], "paid")
+        with database.connect() as db:
+            booking = db.execute("SELECT payment_status,payment_method,cash_paid_paise FROM bookings WHERE id=?",
+                                 (booking_id,)).fetchone()
+            link = db.execute("SELECT status,razorpay_payment_id FROM booking_payment_links WHERE booking_id=?",
+                              (booking_id,)).fetchone()
+        self.assertEqual((booking["payment_status"], booking["payment_method"], booking["cash_paid_paise"]),
+                         ("Paid", "Razorpay", 35000))
+        self.assertEqual((link["status"], link["razorpay_payment_id"]), ("paid", "pay_quotehook1"))
+        history = self.client.get("/sajilo-api/owner/payments").json
+        self.assertTrue(any(row["checkout_type"] == "payment_link"
+                            and row["booking_reference"] == f"SJL-{booking_id:05d}"
+                            and row["status"] == "paid" for row in history))
+
+        conflict_booking = self.add_booking(provider["id"], customer_id)
+        with database.connect() as db:
+            db.execute("UPDATE bookings SET price=350,status='Approved' WHERE id=?", (conflict_booking,))
+            db.execute("""
+                INSERT INTO booking_payment_links
+                    (id,booking_id,amount_paise,razorpay_payment_link_id,status,created_at)
+                VALUES ('quote-link-ref-000000000002',?,35000,'plink_quotehook2','created',?)
+            """, (conflict_booking, int(time.time())))
+        bad_event = {
+            "event": "payment_link.paid",
+            "payload": {"payment_link": {"entity": {
+                "id": "plink_quotehook2", "amount": 35000, "amount_paid": 34000,
+                "currency": "INR", "status": "paid",
+            }}},
+        }
+        bad_raw = json.dumps(bad_event, separators=(",", ":")).encode()
+        bad_signature = hmac.new(secret.encode(), bad_raw, hashlib.sha256).hexdigest()
+        with patch.dict(os.environ, {"RAZORPAY_WEBHOOK_SECRET": secret}):
+            mismatch = self.app.test_client().post(
+                "/sajilo-api/payments/webhook", data=bad_raw, content_type="application/json",
+                headers={"X-Razorpay-Signature": bad_signature},
+            )
+        self.assertEqual(mismatch.status_code, 200, mismatch.json)
+        self.assertEqual(mismatch.json["result"]["status"], "paid_conflict")
+        with database.connect() as db:
+            status = db.execute("SELECT payment_status FROM bookings WHERE id=?", (conflict_booking,)).fetchone()[0]
+            link_status = db.execute("SELECT status FROM booking_payment_links WHERE booking_id=?",
+                                     (conflict_booking,)).fetchone()[0]
+        self.assertEqual((status, link_status), ("Unpaid", "paid_conflict"))
 
     def test_owner_payment_history_is_admin_only(self):
         provider = self.post().json
